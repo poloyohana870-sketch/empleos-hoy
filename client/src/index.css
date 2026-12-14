@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: #f4f6f9;
+    color: #1e293b;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  }
+}
+
+.ct-gradient {
+  background: linear-gradient(135deg, #0b2d63 0%, #0d3878 52%, #0052cc 100%);
+}
+
+.ct-scrollbar::-webkit-scrollbar {
+  width: 6px;
+}
+
+.ct-scrollbar::-webkit-scrollbar-track {
+  background: #f1f5f9;
+}
+
+.ct-scrollbar::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+.ct-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}

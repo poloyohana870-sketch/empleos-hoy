@@ -1,0 +1,14 @@
+{
+  "name": "empleos-hoy",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Empleos Hoy - Bolsa de Empleo 100% Gratis para Guanare y Portuguesa",
+  "scripts": {
+    "install:all": "npm --prefix client install && npm --prefix server install",
+    "build": "npm --prefix client install && npm --prefix client run build && npm --prefix server install --omit=dev",
+    "start": "node server/src/index.js"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

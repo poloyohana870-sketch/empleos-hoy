@@ -1,0 +1,20 @@
+services:
+  empleos-guanare:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: empleos-guanare
+    restart: unless-stopped
+    ports:
+      - "4000:4000"
+    environment:
+      - PORT=4000
+      - JWT_SECRET=${JWT_SECRET:-cambia-esta-clave-secreta-en-produccion}
+      - CORS_ORIGIN=${CORS_ORIGIN:-*}
+      - DATA_DIR=/app/storage/data
+      - UPLOADS_DIR=/app/storage/uploads/cvs
+    volumes:
+      - empleos_storage:/app/storage
+
+volumes:
+  empleos_storage:

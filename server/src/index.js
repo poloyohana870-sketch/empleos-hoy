@@ -1,0 +1,65 @@
+const express = require('express');
+const cors = require('cors');
+const path = require('path');
+const fs = require('fs');
+const { db, initSchema } = require('./db');
+const { seedIfEmpty } = require('./seed');
+
+const authRoutes = require('./routes/auth');
+const { router: jobsRoutes } = require('./routes/jobs');
+const candidateRoutes = require('./routes/candidate');
+const companyRoutes = require('./routes/company');
+const companiesRoutes = require('./routes/companies');
+const adminRoutes = require('./routes/admin');
+const messagesRoutes = require('./routes/messages');
+
+const app = express();
+const PORT = process.env.PORT || 4000;
+
+const corsOrigin = process.env.CORS_ORIGIN || '*';
+app.use(cors({ origin: corsOrigin === '*' ? true : corsOrigin.split(',') }));
+app.use(express.json({ limit: '2mb' }));
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    service: 'Empleos Hoy API',
+    database: db.isPostgres ? 'postgresql' : 'sqlite',
+  });
+});
+
+app.use('/api/auth', authRoutes);
+app.use('/api/jobs', jobsRoutes);
+app.use('/api/candidate', candidateRoutes);
+app.use('/api/company', companyRoutes);
+app.use('/api/companies', companiesRoutes);
+app.use('/api/admin', adminRoutes);
+app.use('/api/messages', messagesRoutes);
+
+// Serve built frontend in production if available
+const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
+if (fs.existsSync(clientDist)) {
+  app.use(express.static(clientDist));
+  app.get('*', (req, res) => {
+    if (!req.path.startsWith('/api')) {
+      res.sendFile(path.join(clientDist, 'index.html'));
+    }
+  });
+}
+
+async function start() {
+  await initSchema();
+  await seedIfEmpty();
+  app.listen(PORT, () => {
+    console.log(
+      `Empleos Hoy API corriendo en http://localhost:${PORT} (${
+        db.isPostgres ? 'PostgreSQL' : 'SQLite'
+      })`
+    );
+  });
+}
+
+start().catch((err) => {
+  console.error('Error fatal iniciando Empleos Hoy:', err);
+  process.exit(1);
+});

@@ -1,0 +1,592 @@
+const express = require('express');
+const path = require('path');
+const fs = require('fs');
+const { db, uploadsDir, safeJsonParse, nowIso } = require('../db');
+const { requireAuth, requireRole } = require('../middleware/auth');
+const { computeMatchScore } = require('../utils/matching');
+
+const router = express.Router();
+
+router.get('/cvs/:filename', requireAuth, async (req, res) => {
+  const filename = path.basename(req.params.filename);
+  if (req.user.role === 'candidate') {
+    const profile = await db.queryOne(
+      'SELECT cv_filename FROM candidate_profiles WHERE user_id = ?',
+      [req.user.id]
+    );
+    if (!profile || profile.cv_filename !== filename) {
+      return res.status(403).json({ error: 'No autorizado.' });
+    }
+  } else if (!['company', 'admin'].includes(req.user.role)) {
+    return res.status(403).json({ error: 'No autorizado.' });
+  }
+
+  const dbFile = await db.queryOne('SELECT mime_type, content_base64 FROM cv_files WHERE filename = ?', [
+    filename,
+  ]);
+  if (dbFile && dbFile.content_base64) {
+    const buffer = Buffer.from(dbFile.content_base64, 'base64');
+    res.setHeader('Content-Type', dbFile.mime_type || 'application/pdf');
+    return res.send(buffer);
+  }
+
+  const filePath = path.join(uploadsDir, filename);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ error: 'Archivo CV no encontrado.' });
+  }
+  res.sendFile(filePath);
+});
+
+router.use(requireAuth, requireRole('company'));
+
+function getMyCompany(userId) {
+  return db.queryOne('SELECT * FROM companies WHERE user_id = ?', [userId]);
+}
+
+router.get('/profile', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  if (!company) {
+    return res.status(404).json({ error: 'Perfil de empresa no encontrado.' });
+  }
+  res.json({ company: { ...company, is_verified: Boolean(company.is_verified) } });
+});
+
+router.put('/profile', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  if (!company) {
+    return res.status(404).json({ error: 'Empresa no encontrada.' });
+  }
+  const {
+    name = company.name,
+    rif = company.rif,
+    sector = company.sector,
+    size = company.size,
+    zone = company.zone,
+    address = company.address,
+    website = company.website,
+    whatsapp = company.whatsapp,
+    description = company.description,
+    logo_color = company.logo_color,
+  } = req.body || {};
+
+  await db.execute(
+    `UPDATE companies
+     SET name = ?, rif = ?, sector = ?, size = ?, zone = ?, address = ?,
+         website = ?, whatsapp = ?, description = ?, logo_color = ?
+     WHERE id = ?`,
+    [
+      String(name).trim(),
+      String(rif).trim(),
+      String(sector),
+      String(size),
+      String(zone),
+      String(address),
+      String(website),
+      String(whatsapp),
+      String(description),
+      String(logo_color),
+      company.id,
+    ]
+  );
+
+  const updated = await getMyCompany(req.user.id);
+  res.json({ company: { ...updated, is_verified: Boolean(updated.is_verified) } });
+});
+
+router.get('/jobs', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+
+  const rows = await db.queryAll(
+    `SELECT j.*,
+            (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) as applicants_count,
+            (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id AND a.status = 'postulado') as new_applicants_count,
+            (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id AND a.status IN ('en_proceso', 'entrevista', 'finalista')) as active_pipeline_count,
+            (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id AND a.status = 'contratado') as hired_count
+     FROM jobs j
+     WHERE j.company_id = ?
+     ORDER BY j.created_at DESC, j.id DESC`,
+    [company.id]
+  );
+
+  const jobs = rows.map((r) => ({
+    ...r,
+    applicants_count: Number(r.applicants_count || 0),
+    new_applicants_count: Number(r.new_applicants_count || 0),
+    active_pipeline_count: Number(r.active_pipeline_count || 0),
+    hired_count: Number(r.hired_count || 0),
+    is_urgent: Boolean(r.is_urgent),
+    is_featured: Boolean(r.is_featured),
+    show_salary: Boolean(r.show_salary),
+    requirements: safeJsonParse(r.requirements, []),
+    benefits: safeJsonParse(r.benefits, []),
+    screening_questions: safeJsonParse(r.screening_questions, []),
+  }));
+
+  res.json({ jobs, company: { ...company, is_verified: Boolean(company.is_verified) } });
+});
+
+router.post('/jobs', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+
+  const {
+    title,
+    category,
+    zone,
+    modality = 'Presencial',
+    contract_type = 'Tiempo completo',
+    experience_level = '1-2 años',
+    salary_min = 0,
+    salary_max = 0,
+    salary_currency = 'USD',
+    salary_period = 'Mensual',
+    show_salary = true,
+    vacancies_count = 1,
+    is_urgent = false,
+    is_featured = false,
+    description,
+    requirements = [],
+    benefits = [],
+    screening_questions = [],
+  } = req.body || {};
+
+  if (!title || !category || !zone || !description) {
+    return res.status(400).json({ error: 'Título, categoría, zona y descripción son obligatorios.' });
+  }
+
+  const now = nowIso();
+  const result = await db.execute(
+    `INSERT INTO jobs (
+      company_id, title, category, zone, modality, contract_type, experience_level,
+      salary_min, salary_max, salary_currency, salary_period, show_salary,
+      vacancies_count, is_urgent, is_featured, description,
+      requirements, benefits, screening_questions, status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+    [
+      company.id,
+      String(title).trim(),
+      String(category),
+      String(zone),
+      String(modality),
+      String(contract_type),
+      String(experience_level),
+      Number(salary_min) || 0,
+      Number(salary_max) || 0,
+      String(salary_currency || 'USD'),
+      String(salary_period || 'Mensual'),
+      show_salary ? 1 : 0,
+      Math.max(1, Number(vacancies_count) || 1),
+      is_urgent ? 1 : 0,
+      is_featured ? 1 : 0,
+      String(description).trim(),
+      JSON.stringify(Array.isArray(requirements) ? requirements : []),
+      JSON.stringify(Array.isArray(benefits) ? benefits : []),
+      JSON.stringify(Array.isArray(screening_questions) ? screening_questions : []),
+      now,
+      now,
+    ]
+  );
+
+  res.status(201).json({ id: result.lastInsertRowid, message: 'Vacante publicada exitosamente.' });
+});
+
+router.put('/jobs/:id', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  const jobId = Number(req.params.id);
+  const job = await db.queryOne('SELECT * FROM jobs WHERE id = ? AND company_id = ?', [
+    jobId,
+    company.id,
+  ]);
+  if (!job) return res.status(404).json({ error: 'Vacante no encontrada.' });
+
+  const body = req.body || {};
+  const nextStatus = ['active', 'paused', 'closed'].includes(body.status) ? body.status : job.status;
+
+  await db.execute(
+    `UPDATE jobs
+     SET title = ?, category = ?, zone = ?, modality = ?, contract_type = ?,
+         experience_level = ?, salary_min = ?, salary_max = ?, salary_currency = ?,
+         salary_period = ?, show_salary = ?, vacancies_count = ?, is_urgent = ?,
+         is_featured = ?, description = ?, requirements = ?, benefits = ?,
+         screening_questions = ?, status = ?, updated_at = ?
+     WHERE id = ? AND company_id = ?`,
+    [
+      body.title !== undefined ? String(body.title).trim() : job.title,
+      body.category !== undefined ? String(body.category) : job.category,
+      body.zone !== undefined ? String(body.zone) : job.zone,
+      body.modality !== undefined ? String(body.modality) : job.modality,
+      body.contract_type !== undefined ? String(body.contract_type) : job.contract_type,
+      body.experience_level !== undefined ? String(body.experience_level) : job.experience_level,
+      body.salary_min !== undefined ? Number(body.salary_min) || 0 : job.salary_min,
+      body.salary_max !== undefined ? Number(body.salary_max) || 0 : job.salary_max,
+      body.salary_currency !== undefined ? String(body.salary_currency) : job.salary_currency,
+      body.salary_period !== undefined ? String(body.salary_period) : job.salary_period,
+      body.show_salary !== undefined ? (body.show_salary ? 1 : 0) : job.show_salary,
+      body.vacancies_count !== undefined
+        ? Math.max(1, Number(body.vacancies_count) || 1)
+        : job.vacancies_count,
+      body.is_urgent !== undefined ? (body.is_urgent ? 1 : 0) : job.is_urgent,
+      body.is_featured !== undefined ? (body.is_featured ? 1 : 0) : job.is_featured,
+      body.description !== undefined ? String(body.description).trim() : job.description,
+      body.requirements !== undefined ? JSON.stringify(body.requirements) : job.requirements,
+      body.benefits !== undefined ? JSON.stringify(body.benefits) : job.benefits,
+      body.screening_questions !== undefined
+        ? JSON.stringify(body.screening_questions)
+        : job.screening_questions,
+      nextStatus,
+      nowIso(),
+      jobId,
+      company.id,
+    ]
+  );
+
+  res.json({ ok: true });
+});
+
+router.post('/jobs/:id/close', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  const jobId = Number(req.params.id);
+  const job = await db.queryOne('SELECT * FROM jobs WHERE id = ? AND company_id = ?', [
+    jobId,
+    company.id,
+  ]);
+  if (!job) return res.status(404).json({ error: 'Vacante no encontrada.' });
+
+  const {
+    closure_reason = 'hired_empleos_hoy',
+    closure_notes = '',
+    hired_application_ids = [],
+  } = req.body || {};
+
+  const validReasons = ['hired_empleos_hoy', 'hired_external', 'cancelled', 'other'];
+  const safeReason = validReasons.includes(closure_reason) ? closure_reason : 'other';
+  const now = nowIso();
+
+  await db.transaction(async (tx) => {
+    await tx.execute(
+      `UPDATE jobs
+       SET status = 'closed', closure_reason = ?, closure_notes = ?, closed_at = ?, updated_at = ?
+       WHERE id = ? AND company_id = ?`,
+      [safeReason, String(closure_notes || '').trim(), now, now, jobId, company.id]
+    );
+
+    if (safeReason === 'hired_empleos_hoy' && Array.isArray(hired_application_ids)) {
+      for (const appIdRaw of hired_application_ids) {
+        const appId = Number(appIdRaw);
+        if (!appId) continue;
+        await tx.execute(
+          `UPDATE applications
+           SET status = 'contratado', hired_at = COALESCE(hired_at, ?), updated_at = ?
+           WHERE id = ? AND job_id = ?`,
+          [now, now, appId, jobId]
+        );
+      }
+    }
+  });
+
+  res.json({ ok: true, status: 'closed', closure_reason: safeReason });
+});
+
+router.delete('/jobs/:id', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  const jobId = Number(req.params.id);
+  const result = await db.execute('DELETE FROM jobs WHERE id = ? AND company_id = ?', [
+    jobId,
+    company.id,
+  ]);
+  if (result.changes === 0) {
+    return res.status(404).json({ error: 'Vacante no encontrada.' });
+  }
+  res.json({ ok: true });
+});
+
+router.get('/jobs/:id/applications', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  const jobId = Number(req.params.id);
+  const job = await db.queryOne('SELECT * FROM jobs WHERE id = ? AND company_id = ?', [
+    jobId,
+    company.id,
+  ]);
+  if (!job) return res.status(404).json({ error: 'Vacante no encontrada.' });
+
+  const rows = await db.queryAll(
+    `SELECT a.*,
+            u.full_name, u.email, u.phone,
+            cp.headline, cp.summary, cp.zone, cp.experience_years, cp.desired_salary, cp.salary_currency,
+            cp.availability, cp.skills, cp.cv_filename, cp.cv_original_name,
+            (SELECT COUNT(*) FROM application_messages m WHERE m.application_id = a.id AND m.sender_role = 'candidate' AND m.is_read = 0) as unread_messages
+     FROM applications a
+     JOIN users u ON u.id = a.candidate_id
+     LEFT JOIN candidate_profiles cp ON cp.user_id = u.id
+     WHERE a.job_id = ?
+     ORDER BY a.created_at DESC`,
+    [jobId]
+  );
+
+  const applications = rows.map((r) => {
+    const match = computeMatchScore(r, job);
+    return {
+      id: r.id,
+      job_id: r.job_id,
+      candidate_id: r.candidate_id,
+      status: r.status,
+      cover_note: r.cover_note,
+      answers: safeJsonParse(r.answers, []),
+      recruiter_notes: r.recruiter_notes,
+      candidate_feedback: r.candidate_feedback,
+      viewed_at: r.viewed_at,
+      created_at: r.created_at,
+      unread_messages: Number(r.unread_messages || 0),
+      match,
+      candidate: {
+        id: r.candidate_id,
+        full_name: r.full_name,
+        email: r.email,
+        phone: r.phone,
+        headline: r.headline || 'Candidato en Empleos Hoy',
+        zone: r.zone || 'Guanare',
+        experience_years: r.experience_years || 0,
+        desired_salary: r.desired_salary || 0,
+        salary_currency: r.salary_currency || 'USD',
+        availability: r.availability || 'Inmediata',
+        skills: safeJsonParse(r.skills, []),
+        cv_filename: r.cv_filename || '',
+        cv_original_name: r.cv_original_name || '',
+      },
+    };
+  });
+
+  res.json({ job, applications });
+});
+
+router.get('/applications/:appId', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  const appId = Number(req.params.appId);
+
+  const row = await db.queryOne(
+    `SELECT a.*, j.company_id, j.title as job_title
+     FROM applications a
+     JOIN jobs j ON j.id = a.job_id
+     WHERE a.id = ?`,
+    [appId]
+  );
+
+  if (!row || row.company_id !== company.id) {
+    return res.status(404).json({ error: 'Postulación no encontrada.' });
+  }
+
+  let currentStatus = row.status;
+  let viewedAt = row.viewed_at;
+  if (row.status === 'postulado') {
+    currentStatus = 'cv_visto';
+    viewedAt = nowIso();
+    await db.execute(
+      "UPDATE applications SET status = 'cv_visto', viewed_at = ?, updated_at = ? WHERE id = ?",
+      [viewedAt, viewedAt, appId]
+    );
+  } else if (!row.viewed_at) {
+    viewedAt = nowIso();
+    await db.execute('UPDATE applications SET viewed_at = ? WHERE id = ?', [viewedAt, appId]);
+  }
+
+  const candidateUser = await db.queryOne(
+    'SELECT id, full_name, email, phone FROM users WHERE id = ?',
+    [row.candidate_id]
+  );
+  const cp = await db.queryOne('SELECT * FROM candidate_profiles WHERE user_id = ?', [
+    row.candidate_id,
+  ]);
+
+  res.json({
+    application: {
+      id: row.id,
+      job_id: row.job_id,
+      job_title: row.job_title,
+      status: currentStatus,
+      cover_note: row.cover_note,
+      answers: safeJsonParse(row.answers, []),
+      recruiter_notes: row.recruiter_notes,
+      candidate_feedback: row.candidate_feedback,
+      viewed_at: viewedAt,
+      created_at: row.created_at,
+    },
+    candidate: {
+      ...candidateUser,
+      headline: cp?.headline || '',
+      summary: cp?.summary || '',
+      zone: cp?.zone || '',
+      address: cp?.address || '',
+      desired_salary: cp?.desired_salary || 0,
+      salary_currency: cp?.salary_currency || 'USD',
+      availability: cp?.availability || 'Inmediata',
+      experience_years: cp?.experience_years || 0,
+      skills: safeJsonParse(cp?.skills, []),
+      languages: safeJsonParse(cp?.languages, []),
+      experiences: safeJsonParse(cp?.experiences, []),
+      education: safeJsonParse(cp?.education, []),
+      cv_filename: cp?.cv_filename || '',
+      cv_original_name: cp?.cv_original_name || '',
+    },
+  });
+});
+
+router.patch('/applications/:appId', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  const appId = Number(req.params.appId);
+  const { status, recruiter_notes, candidate_feedback, close_job } = req.body || {};
+
+  const row = await db.queryOne(
+    `SELECT a.*, j.company_id
+     FROM applications a
+     JOIN jobs j ON j.id = a.job_id
+     WHERE a.id = ?`,
+    [appId]
+  );
+
+  if (!row || row.company_id !== company.id) {
+    return res.status(404).json({ error: 'Postulación no encontrada.' });
+  }
+
+  const validStatuses = [
+    'postulado',
+    'cv_visto',
+    'en_proceso',
+    'entrevista',
+    'finalista',
+    'contratado',
+    'no_seleccionado',
+  ];
+  const nextStatus = validStatuses.includes(status) ? status : row.status;
+  const now = nowIso();
+  const nextHiredAt = nextStatus === 'contratado' ? row.hired_at || now : row.hired_at;
+
+  await db.execute(
+    `UPDATE applications
+     SET status = ?, recruiter_notes = ?, candidate_feedback = ?, hired_at = ?, updated_at = ?
+     WHERE id = ?`,
+    [
+      nextStatus,
+      recruiter_notes !== undefined ? String(recruiter_notes) : row.recruiter_notes,
+      candidate_feedback !== undefined ? String(candidate_feedback) : row.candidate_feedback,
+      nextHiredAt,
+      now,
+      appId,
+    ]
+  );
+
+  if (nextStatus === 'contratado' && close_job) {
+    await db.execute(
+      `UPDATE jobs
+       SET status = 'closed', closure_reason = 'hired_empleos_hoy', closed_at = ?, updated_at = ?
+       WHERE id = ? AND company_id = ?`,
+      [now, now, row.job_id, company.id]
+    );
+  }
+
+  res.json({ ok: true, status: nextStatus });
+});
+
+router.post('/applications/bulk', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  const { application_ids = [], status, candidate_feedback } = req.body || {};
+  const validStatuses = [
+    'cv_visto',
+    'en_proceso',
+    'entrevista',
+    'finalista',
+    'contratado',
+    'no_seleccionado',
+  ];
+  if (!Array.isArray(application_ids) || application_ids.length === 0 || !validStatuses.includes(status)) {
+    return res.status(400).json({ error: 'Selecciona postulantes y una etapa válida.' });
+  }
+
+  const now = nowIso();
+  let updated = 0;
+
+  await db.transaction(async (tx) => {
+    for (const rawId of application_ids) {
+      const appId = Number(rawId);
+      if (!appId) continue;
+      const owned = await tx.queryOne(
+        `SELECT a.id, a.hired_at FROM applications a
+         JOIN jobs j ON j.id = a.job_id
+         WHERE a.id = ? AND j.company_id = ?`,
+        [appId, company.id]
+      );
+      if (!owned) continue;
+
+      const hiredAt = status === 'contratado' ? owned.hired_at || now : owned.hired_at;
+      if (candidate_feedback !== undefined && String(candidate_feedback).trim()) {
+        await tx.execute(
+          `UPDATE applications SET status = ?, candidate_feedback = ?, hired_at = ?, updated_at = ? WHERE id = ?`,
+          [status, String(candidate_feedback).trim(), hiredAt, now, appId]
+        );
+      } else {
+        await tx.execute(
+          `UPDATE applications SET status = ?, hired_at = ?, updated_at = ? WHERE id = ?`,
+          [status, hiredAt, now, appId]
+        );
+      }
+      updated += 1;
+    }
+  });
+
+  res.json({ ok: true, updated });
+});
+
+router.get('/talents', async (req, res) => {
+  const { q = '', zone = '', min_exp = '', max_salary = '', availability = '', has_cv = '' } = req.query;
+  const where = ["u.role = 'candidate'", 'cp.profile_visibility = 1'];
+  const params = [];
+
+  if (q && String(q).trim()) {
+    const term = `%${String(q).trim()}%`;
+    where.push('(u.full_name LIKE ? OR cp.headline LIKE ? OR cp.skills LIKE ? OR cp.summary LIKE ?)');
+    params.push(term, term, term, term);
+  }
+  if (zone && String(zone).trim()) {
+    where.push('cp.zone LIKE ?');
+    params.push(`%${String(zone).trim()}%`);
+  }
+  if (min_exp && Number(min_exp) > 0) {
+    where.push('cp.experience_years >= ?');
+    params.push(Number(min_exp));
+  }
+  if (max_salary && Number(max_salary) > 0) {
+    where.push('(cp.desired_salary = 0 OR cp.desired_salary <= ?)');
+    params.push(Number(max_salary));
+  }
+  if (availability && String(availability).trim()) {
+    where.push('cp.availability = ?');
+    params.push(String(availability).trim());
+  }
+  if (has_cv === '1' || has_cv === 'true') {
+    where.push("cp.cv_filename != ''");
+  }
+
+  const rows = await db.queryAll(
+    `SELECT u.id, u.full_name, u.email, u.phone,
+            cp.headline, cp.summary, cp.zone, cp.desired_salary, cp.salary_currency,
+            cp.availability, cp.experience_years, cp.skills, cp.experiences, cp.education,
+            cp.cv_filename, cp.cv_original_name
+     FROM users u
+     JOIN candidate_profiles cp ON cp.user_id = u.id
+     WHERE ${where.join(' AND ')}
+     ORDER BY cp.updated_at DESC
+     LIMIT 40`,
+    params
+  );
+
+  const talents = rows.map((r) => ({
+    ...r,
+    skills: safeJsonParse(r.skills, []),
+    experiences: safeJsonParse(r.experiences, []),
+    education: safeJsonParse(r.education, []),
+  }));
+
+  res.json({ talents });
+});
+
+module.exports = router;
