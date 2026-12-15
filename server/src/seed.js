@@ -60,14 +60,21 @@ async function ensureDefaultPlatformSettings() {
     ['price_pack_5', '20'],
     [
       'payment_instructions',
-      'Pago Móvil: 0414-5550000 • V-12345678 • Banesco (0134) | Binance Pay / Zelle / Efectivo en Guanare: coordina por WhatsApp.',
+      'Pago Móvil: 0412-1548785 • Actualiza tus datos bancarios en Admin → Cobros y Planes | Binance Pay / Zelle / Efectivo en Guanare: coordina por WhatsApp.',
     ],
-    ['billing_whatsapp', '584145550000'],
+    ['billing_whatsapp', '584121548785'],
   ];
   for (const [key, value] of defaults) {
-    const exists = await db.queryOne('SELECT key FROM platform_settings WHERE key = ?', [key]);
+    const exists = await db.queryOne('SELECT key, value FROM platform_settings WHERE key = ?', [key]);
     if (!exists) {
       await db.execute('INSERT INTO platform_settings (key, value) VALUES (?, ?)', [key, value]);
+    } else if (key === 'billing_whatsapp' && exists.value === '584145550000') {
+      await db.execute('UPDATE platform_settings SET value = ? WHERE key = ?', [value, key]);
+    } else if (
+      key === 'payment_instructions' &&
+      String(exists.value || '').includes('0414-5550000')
+    ) {
+      await db.execute('UPDATE platform_settings SET value = ? WHERE key = ?', [value, key]);
     }
   }
 }

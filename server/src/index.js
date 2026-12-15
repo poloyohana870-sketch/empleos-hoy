@@ -15,6 +15,7 @@ const adminRoutes = require('./routes/admin');
 const messagesRoutes = require('./routes/messages');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = process.env.PORT || 4000;
 
 const corsOrigin = process.env.CORS_ORIGIN || '*';

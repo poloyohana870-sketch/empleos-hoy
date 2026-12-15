@@ -6,8 +6,8 @@ const DEFAULT_SETTINGS = {
   price_featured_job: 10,
   price_pack_5: 20,
   payment_instructions:
-    'Pago Móvil: 0414-5550000 • V-12345678 • Banesco (0134) | Binance Pay / Zelle / Efectivo en Guanare: coordina por WhatsApp.',
-  billing_whatsapp: '584145550000',
+    'Pago Móvil: 0412-1548785 • Actualiza tus datos bancarios en Admin → Cobros y Planes | Binance Pay / Zelle / Efectivo en Guanare: coordina por WhatsApp.',
+  billing_whatsapp: '584121548785',
 };
 
 async function getBillingSettings() {

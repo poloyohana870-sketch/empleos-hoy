@@ -4,7 +4,7 @@ export const BRAND = {
   shortSecond: 'hoy',
   region: 'Guanare y Portuguesa',
   tagline: 'Conectamos el talento de Guanare y Portuguesa con empresas verificadas y oportunidades reales.',
-  officialWhatsapp: import.meta.env.VITE_OFFICIAL_WHATSAPP || '584145550000',
+  officialWhatsapp: import.meta.env.VITE_OFFICIAL_WHATSAPP || '584121548785',
   officialEmail: 'contacto@empleoshoy.com',
   primaryColor: '#0d3878',
   accentColor: '#ff5a00',

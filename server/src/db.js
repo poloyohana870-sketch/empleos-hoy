@@ -329,6 +329,24 @@ async function initSchema() {
       }
     }
   }
+
+  // Performance indexes for scale
+  const indexes = [
+    'CREATE INDEX IF NOT EXISTS idx_jobs_status_created ON jobs (status, created_at)',
+    'CREATE INDEX IF NOT EXISTS idx_jobs_company_id ON jobs (company_id)',
+    'CREATE INDEX IF NOT EXISTS idx_applications_job_id ON applications (job_id)',
+    'CREATE INDEX IF NOT EXISTS idx_applications_candidate_id ON applications (candidate_id)',
+    'CREATE INDEX IF NOT EXISTS idx_messages_app_id ON application_messages (application_id)',
+    'CREATE INDEX IF NOT EXISTS idx_saved_jobs_cand ON saved_jobs (candidate_id, job_id)',
+    'CREATE INDEX IF NOT EXISTS idx_payment_orders_company ON payment_orders (company_id, status)',
+  ];
+  for (const idxSql of indexes) {
+    if (isPostgres) {
+      await pgPool.query(idxSql);
+    } else {
+      sqliteDb.exec(idxSql);
+    }
+  }
 }
 
 function safeJsonParse(str, fallback = []) {

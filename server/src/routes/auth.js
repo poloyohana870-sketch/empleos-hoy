@@ -2,10 +2,23 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { db } = require('../db');
 const { signToken, requireAuth } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
 
-router.post('/register', async (req, res) => {
+const loginLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  message: 'Demasiados intentos de inicio de sesión. Espera unos minutos.',
+});
+
+const registerLimiter = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  message: 'Has creado demasiadas cuentas desde esta conexión. Intenta más tarde.',
+});
+
+router.post('/register', registerLimiter, async (req, res) => {
   const {
     email,
     password,
@@ -90,7 +103,7 @@ router.post('/register', async (req, res) => {
   }
 });
 
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, async (req, res) => {
   const { email, password } = req.body || {};
   if (!email || !password) {
     return res.status(400).json({ error: 'Ingresa correo y contraseña.' });
@@ -131,6 +144,25 @@ router.get('/me', requireAuth, async (req, res) => {
       ? await db.queryOne('SELECT * FROM companies WHERE user_id = ?', [user.id])
       : null;
   return res.json({ user, company });
+});
+
+router.post('/change-password', requireAuth, async (req, res) => {
+  const { current_password, new_password } = req.body || {};
+  if (!current_password || !new_password) {
+    return res.status(400).json({ error: 'Ingresa tu contraseña actual y la nueva.' });
+  }
+  if (String(new_password).length < 6) {
+    return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+  }
+
+  const user = await db.queryOne('SELECT id, password_hash FROM users WHERE id = ?', [req.user.id]);
+  if (!user || !bcrypt.compareSync(current_password, user.password_hash)) {
+    return res.status(401).json({ error: 'La contraseña actual es incorrecta.' });
+  }
+
+  const newHash = bcrypt.hashSync(String(new_password), 10);
+  await db.execute('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, req.user.id]);
+  return res.json({ ok: true, message: 'Contraseña actualizada correctamente.' });
 });
 
 module.exports = router;

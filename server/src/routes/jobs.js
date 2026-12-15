@@ -30,7 +30,18 @@ const ZONES = [
   'Remoto (Venezuela)',
 ];
 
-async function formatJobRow(row, userId = null, candidateProfile = null) {
+async function getCandidateJobLookups(userId) {
+  if (!userId) return { appliedMap: null, savedSet: null };
+  const [apps, saved] = await Promise.all([
+    db.queryAll('SELECT job_id, status FROM applications WHERE candidate_id = ?', [userId]),
+    db.queryAll('SELECT job_id FROM saved_jobs WHERE candidate_id = ?', [userId]),
+  ]);
+  const appliedMap = new Map(apps.map((a) => [Number(a.job_id), a.status]));
+  const savedSet = new Set(saved.map((s) => Number(s.job_id)));
+  return { appliedMap, savedSet };
+}
+
+async function formatJobRow(row, userId = null, candidateProfile = null, lookups = null) {
   const requirements = safeJsonParse(row.requirements, []);
   const benefits = safeJsonParse(row.benefits, []);
   const screening_questions = safeJsonParse(row.screening_questions, []);
@@ -39,7 +50,14 @@ async function formatJobRow(row, userId = null, candidateProfile = null) {
   let application_status = null;
   let is_saved = false;
 
-  if (userId) {
+  if (lookups && lookups.appliedMap) {
+    const st = lookups.appliedMap.get(Number(row.id));
+    if (st) {
+      has_applied = true;
+      application_status = st;
+    }
+    is_saved = lookups.savedSet.has(Number(row.id));
+  } else if (userId) {
     const app = await db.queryOne(
       'SELECT status FROM applications WHERE job_id = ? AND candidate_id = ?',
       [row.id, userId]
@@ -330,12 +348,16 @@ router.get('/', authenticateOptional, async (req, res) => {
   );
 
   const userId = req.user ? req.user.id : null;
-  const candidateProfile =
+  const [candidateProfile, lookups] = await Promise.all([
     req.user && req.user.role === 'candidate'
-      ? await db.queryOne('SELECT * FROM candidate_profiles WHERE user_id = ?', [req.user.id])
-      : null;
+      ? db.queryOne('SELECT * FROM candidate_profiles WHERE user_id = ?', [req.user.id])
+      : null,
+    getCandidateJobLookups(userId),
+  ]);
 
-  const jobs = await Promise.all(rows.map((r) => formatJobRow(r, userId, candidateProfile)));
+  const jobs = await Promise.all(
+    rows.map((r) => formatJobRow(r, userId, candidateProfile, lookups))
+  );
   const total = Number(totalRow.total || 0);
 
   res.json({
