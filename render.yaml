@@ -17,3 +17,12 @@ services:
       # Conecta aquí tu PostgreSQL gratuito de Neon, Supabase o Render:
       # - key: DATABASE_URL
       #   sync: false
+      # Cloudflare R2 opcional (10 GB gratis para CVs en PDF):
+      # - key: R2_ACCOUNT_ID
+      #   sync: false
+      # - key: R2_ACCESS_KEY_ID
+      #   sync: false
+      # - key: R2_SECRET_ACCESS_KEY
+      #   sync: false
+      # - key: R2_BUCKET_NAME
+      #   sync: false

@@ -16,8 +16,9 @@ Plataforma web completa de empleo estilo **Computrabajo**, diseñada para **Guan
 
 | Componente | Servicio Gratuito Elegido | Por qué es el mejor para empezar |
 |---|---|---|
-| **Base de Datos (PostgreSQL)** | **Neon** (`neon.tech` - Plan Free) | Hasta **0.5 GB** de datos puros (equivale a cientos de miles de vacantes, empresas y CVs), no se borra por inactividad y escala a planes pagos con 1 clic cuando crezca. |
-| **Servidor Web (Frontend + API)** | **Koyeb** (`koyeb.com` - Plan Free) o **Render** (`render.com` - Plan Free) | Despliegue directo desde GitHub usando el `Dockerfile` incluido, HTTPS automático gratuito y soporte para escalar RAM/CPU en el futuro. |
+| **Base de Datos (PostgreSQL)** | **Neon** (`neon.tech` - Plan Free) | **1 GB** de datos puros (equivale a cientos de miles de vacantes, empresas y postulaciones), no se borra por inactividad y escala con 1 clic. |
+| **Almacenamiento de CVs (PDF)** | **Cloudflare R2** (`dash.cloudflare.com` - Plan Free) | **10 GB gratis al mes** con descargas ilimitadas sin costo de ancho de banda, liberando a Neon para guardar solo texto. Si no se configura, guarda automáticamente en la base de datos. |
+| **Servidor Web (Frontend + API)** | **Render** (`render.com` - Plan Free) o **Koyeb** (`koyeb.com`) | Despliegue directo desde GitHub usando el `Dockerfile` incluido, HTTPS automático gratuito y soporte para escalar RAM/CPU en el futuro. |
 
 ---
 

@@ -1,16 +1,16 @@
 const express = require('express');
 const path = require('path');
-const fs = require('fs');
 const multer = require('multer');
-const { db, uploadsDir, safeJsonParse, nowIso } = require('../db');
+const { db, safeJsonParse, nowIso } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { formatJobRow } = require('./jobs');
+const { saveCvFile, deleteCvFile } = require('../utils/storage');
 
 const router = express.Router();
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 3 * 1024 * 1024 },
+  limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype === 'application/pdf' || file.originalname.toLowerCase().endsWith('.pdf')) {
       cb(null, true);
@@ -123,35 +123,37 @@ router.post('/cv', (req, res) => {
       return res.status(400).json({ error: 'Selecciona un archivo PDF.' });
     }
 
-    const ext = path.extname(req.file.originalname) || '.pdf';
-    const storedName = `cv_user_${req.user.id}_${Date.now()}${ext}`;
-    const base64 = req.file.buffer.toString('base64');
-    const now = nowIso();
+    try {
+      const current = await db.queryOne(
+        'SELECT cv_filename FROM candidate_profiles WHERE user_id = ?',
+        [req.user.id]
+      );
+      const ext = path.extname(req.file.originalname) || '.pdf';
+      const storedName = `cv_user_${req.user.id}_${Date.now()}${ext}`;
+      const now = nowIso();
 
-    const existingFile = await db.queryOne('SELECT user_id FROM cv_files WHERE user_id = ?', [
-      req.user.id,
-    ]);
-    if (existingFile) {
+      const storageDriver = await saveCvFile({
+        userId: req.user.id,
+        filename: storedName,
+        mimeType: req.file.mimetype || 'application/pdf',
+        buffer: req.file.buffer,
+        previousFilename: current?.cv_filename || '',
+      });
+
       await db.execute(
-        'UPDATE cv_files SET filename = ?, mime_type = ?, content_base64 = ?, updated_at = ? WHERE user_id = ?',
-        [storedName, req.file.mimetype || 'application/pdf', base64, now, req.user.id]
+        'UPDATE candidate_profiles SET cv_filename = ?, cv_original_name = ?, updated_at = ? WHERE user_id = ?',
+        [storedName, req.file.originalname, now, req.user.id]
       );
-    } else {
-      await db.execute(
-        'INSERT INTO cv_files (user_id, filename, mime_type, content_base64, updated_at) VALUES (?, ?, ?, ?, ?)',
-        [req.user.id, storedName, req.file.mimetype || 'application/pdf', base64, now]
-      );
+
+      return res.json({
+        cv_filename: storedName,
+        cv_original_name: req.file.originalname,
+        storage: storageDriver,
+      });
+    } catch (uploadErr) {
+      console.error('Error al guardar CV:', uploadErr);
+      return res.status(500).json({ error: 'No se pudo guardar el archivo CV.' });
     }
-
-    await db.execute(
-      'UPDATE candidate_profiles SET cv_filename = ?, cv_original_name = ?, updated_at = ? WHERE user_id = ?',
-      [storedName, req.file.originalname, now, req.user.id]
-    );
-
-    return res.json({
-      cv_filename: storedName,
-      cv_original_name: req.file.originalname,
-    });
   });
 });
 
@@ -160,13 +162,7 @@ router.delete('/cv', async (req, res) => {
     'SELECT cv_filename FROM candidate_profiles WHERE user_id = ?',
     [req.user.id]
   );
-  if (current && current.cv_filename) {
-    const oldPath = path.join(uploadsDir, current.cv_filename);
-    if (fs.existsSync(oldPath)) {
-      fs.unlinkSync(oldPath);
-    }
-  }
-  await db.execute('DELETE FROM cv_files WHERE user_id = ?', [req.user.id]);
+  await deleteCvFile(req.user.id, current?.cv_filename || '');
   await db.execute(
     "UPDATE candidate_profiles SET cv_filename = '', cv_original_name = '', updated_at = ? WHERE user_id = ?",
     [nowIso(), req.user.id]

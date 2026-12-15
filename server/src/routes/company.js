@@ -1,9 +1,9 @@
 const express = require('express');
 const path = require('path');
-const fs = require('fs');
-const { db, uploadsDir, safeJsonParse, nowIso } = require('../db');
+const { db, safeJsonParse, nowIso } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { computeMatchScore } = require('../utils/matching');
+const { readCvFile } = require('../utils/storage');
 
 const router = express.Router();
 
@@ -21,20 +21,12 @@ router.get('/cvs/:filename', requireAuth, async (req, res) => {
     return res.status(403).json({ error: 'No autorizado.' });
   }
 
-  const dbFile = await db.queryOne('SELECT mime_type, content_base64 FROM cv_files WHERE filename = ?', [
-    filename,
-  ]);
-  if (dbFile && dbFile.content_base64) {
-    const buffer = Buffer.from(dbFile.content_base64, 'base64');
-    res.setHeader('Content-Type', dbFile.mime_type || 'application/pdf');
-    return res.send(buffer);
-  }
-
-  const filePath = path.join(uploadsDir, filename);
-  if (!fs.existsSync(filePath)) {
+  const file = await readCvFile(filename);
+  if (!file) {
     return res.status(404).json({ error: 'Archivo CV no encontrado.' });
   }
-  res.sendFile(filePath);
+  res.setHeader('Content-Type', file.mimeType || 'application/pdf');
+  return res.send(file.buffer);
 });
 
 router.use(requireAuth, requireRole('company'));

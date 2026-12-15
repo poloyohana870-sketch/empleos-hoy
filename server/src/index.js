@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { db, initSchema } = require('./db');
 const { seedIfEmpty } = require('./seed');
+const { isR2Configured } = require('./utils/storage');
 
 const authRoutes = require('./routes/auth');
 const { router: jobsRoutes } = require('./routes/jobs');
@@ -25,6 +26,7 @@ app.get('/api/health', (_req, res) => {
     status: 'ok',
     service: 'Empleos Hoy API',
     database: db.isPostgres ? 'postgresql' : 'sqlite',
+    storage: isR2Configured() ? 'cloudflare-r2' : 'database',
   });
 });
 
