@@ -1,6 +1,7 @@
 const express = require('express');
-const { db } = require('../db');
+const { db, nowIso } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const { getBillingSettings, saveBillingSettings } = require('../utils/billing');
 
 const router = express.Router();
 
@@ -84,7 +85,119 @@ router.get('/overview', async (_req, res) => {
      ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END, r.created_at DESC`
   );
 
-  res.json({ stats, closures_breakdown, hires, companies, jobs, reports });
+  const billing_settings = await getBillingSettings();
+  const payment_orders = await db.queryAll(
+    `SELECT po.*, c.name as company_name, c.whatsapp as company_whatsapp, u.email as company_email,
+            u.phone as company_phone, j.title as job_title
+     FROM payment_orders po
+     JOIN companies c ON c.id = po.company_id
+     JOIN users u ON u.id = c.user_id
+     LEFT JOIN jobs j ON j.id = po.job_id
+     ORDER BY CASE po.status WHEN 'pending' THEN 0 ELSE 1 END, po.created_at DESC, po.id DESC`
+  );
+
+  const company_consumption = (
+    await db.queryAll(
+      `SELECT c.id, c.name, c.whatsapp, c.zone, c.is_verified, c.job_credits, c.plan_name,
+              u.email as owner_email, u.phone as owner_phone,
+              (SELECT COUNT(*) FROM jobs j WHERE j.company_id = c.id) as total_jobs,
+              (SELECT COUNT(*) FROM jobs j WHERE j.company_id = c.id AND j.status = 'active') as active_jobs,
+              (SELECT COUNT(*) FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.company_id = c.id AND a.status = 'contratado') as hired_count,
+              (SELECT COALESCE(SUM(po.amount_usd), 0) FROM payment_orders po WHERE po.company_id = c.id AND po.status = 'paid') as total_paid_usd,
+              (SELECT COUNT(*) FROM payment_orders po WHERE po.company_id = c.id AND po.status = 'pending') as pending_orders_count
+       FROM companies c
+       JOIN users u ON u.id = c.user_id
+       ORDER BY total_jobs DESC, c.id ASC`
+    )
+  ).map((cc) => ({
+    ...cc,
+    is_verified: Boolean(cc.is_verified),
+    job_credits: Number(cc.job_credits || 0),
+    total_jobs: Number(cc.total_jobs || 0),
+    active_jobs: Number(cc.active_jobs || 0),
+    hired_count: Number(cc.hired_count || 0),
+    total_paid_usd: Number(cc.total_paid_usd || 0),
+    pending_orders_count: Number(cc.pending_orders_count || 0),
+  }));
+
+  const billing_stats = {
+    total_revenue_usd: payment_orders
+      .filter((o) => o.status === 'paid')
+      .reduce((acc, o) => acc + Number(o.amount_usd || 0), 0),
+    pending_payments_count: payment_orders.filter((o) => o.status === 'pending').length,
+    pending_payments_usd: payment_orders
+      .filter((o) => o.status === 'pending')
+      .reduce((acc, o) => acc + Number(o.amount_usd || 0), 0),
+  };
+
+  res.json({
+    stats,
+    closures_breakdown,
+    hires,
+    companies,
+    jobs,
+    reports,
+    billing_settings,
+    billing_stats,
+    payment_orders,
+    company_consumption,
+  });
+});
+
+router.put('/billing/settings', async (req, res) => {
+  const updated = await saveBillingSettings(req.body || {});
+  res.json({ billing_settings: updated });
+});
+
+router.patch('/billing/orders/:orderId', async (req, res) => {
+  const orderId = Number(req.params.orderId);
+  const { status } = req.body || {};
+  if (!['paid', 'rejected', 'pending'].includes(status)) {
+    return res.status(400).json({ error: 'Estado inválido.' });
+  }
+
+  const order = await db.queryOne('SELECT * FROM payment_orders WHERE id = ?', [orderId]);
+  if (!order) return res.status(404).json({ error: 'Orden no encontrada.' });
+
+  const now = nowIso();
+  await db.transaction(async (tx) => {
+    await tx.execute('UPDATE payment_orders SET status = ?, approved_at = ? WHERE id = ?', [
+      status,
+      status === 'paid' ? now : order.approved_at,
+      orderId,
+    ]);
+
+    if (status === 'paid' && order.status !== 'paid') {
+      if (order.job_id) {
+        const setFeatured = order.plan_type === 'featured_job' ? ', is_featured = 1' : '';
+        await tx.execute(
+          `UPDATE jobs SET status = 'active', payment_status = 'paid'${setFeatured}, updated_at = ? WHERE id = ?`,
+          [now, order.job_id]
+        );
+      }
+      if (order.plan_type === 'pack_5') {
+        await tx.execute(
+          "UPDATE companies SET job_credits = job_credits + 5, plan_name = 'Pack 5 Anuncios' WHERE id = ?",
+          [order.company_id]
+        );
+      }
+    }
+  });
+
+  res.json({ ok: true, status });
+});
+
+router.post('/companies/:id/credits', async (req, res) => {
+  const companyId = Number(req.params.id);
+  const { delta = 1 } = req.body || {};
+  const company = await db.queryOne('SELECT id, job_credits FROM companies WHERE id = ?', [
+    companyId,
+  ]);
+  if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+
+  const nextCredits = Math.max(0, Number(company.job_credits || 0) + Number(delta));
+  await db.execute('UPDATE companies SET job_credits = ? WHERE id = ?', [nextCredits, companyId]);
+  res.json({ ok: true, job_credits: nextCredits });
 });
 
 router.patch('/companies/:id/verify', async (req, res) => {

@@ -52,7 +52,28 @@ async function migrateBrandEmailsIfLegacy() {
   }
 }
 
+async function ensureDefaultPlatformSettings() {
+  const defaults = [
+    ['require_payment_per_job', 'false'],
+    ['price_standard_job', '5'],
+    ['price_featured_job', '10'],
+    ['price_pack_5', '20'],
+    [
+      'payment_instructions',
+      'Pago Móvil: 0414-5550000 • V-12345678 • Banesco (0134) | Binance Pay / Zelle / Efectivo en Guanare: coordina por WhatsApp.',
+    ],
+    ['billing_whatsapp', '584145550000'],
+  ];
+  for (const [key, value] of defaults) {
+    const exists = await db.queryOne('SELECT key FROM platform_settings WHERE key = ?', [key]);
+    if (!exists) {
+      await db.execute('INSERT INTO platform_settings (key, value) VALUES (?, ?)', [key, value]);
+    }
+  }
+}
+
 async function seedIfEmpty() {
+  await ensureDefaultPlatformSettings();
   const row = await db.queryOne('SELECT COUNT(*) as c FROM users');
   if (Number(row?.c || 0) > 0) {
     await migrateBrandEmailsIfLegacy();

@@ -1,11 +1,15 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Award,
   BadgeCheck,
   Building2,
   CheckCircle2,
+  CreditCard,
+  DollarSign,
   Download,
   Flag,
+  MessageCircle,
+  Plus,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
@@ -23,8 +27,18 @@ const CLOSURE_LABELS: Record<string, string> = {
 export default function AdminDashboard() {
   const { user, openAuthModal } = useAuth();
   const [data, setData] = useState<any>(null);
-  const [tab, setTab] = useState<'hires' | 'companies' | 'jobs' | 'reports'>('hires');
+  const [tab, setTab] = useState<'billing' | 'hires' | 'companies' | 'jobs' | 'reports'>('billing');
   const [loading, setLoading] = useState(true);
+
+  const [billingForm, setBillingForm] = useState({
+    require_payment_per_job: false,
+    price_standard_job: 5,
+    price_featured_job: 10,
+    price_pack_5: 20,
+    billing_whatsapp: '584145550000',
+    payment_instructions: '',
+  });
+  const [billingSaveMsg, setBillingSaveMsg] = useState('');
 
   const loadOverview = async () => {
     if (!user || user.role !== 'admin') {
@@ -33,8 +47,11 @@ export default function AdminDashboard() {
     }
     setLoading(true);
     try {
-      const res = await apiRequest('/api/admin/overview');
+      const res = await apiRequest<any>('/api/admin/overview');
       setData(res);
+      if (res.billing_settings) {
+        setBillingForm(res.billing_settings);
+      }
     } finally {
       setLoading(false);
     }
@@ -52,8 +69,8 @@ export default function AdminDashboard() {
           Panel de Administración — Empleos Hoy
         </h1>
         <p className="text-sm text-slate-500 mt-1">
-          Inicia sesión con una cuenta de Administrador para verificar empresas, ver
-          contrataciones y moderar ofertas.
+          Inicia sesión con una cuenta de Administrador para gestionar cobros, verificar empresas y
+          supervisar contrataciones.
         </p>
         {!user && (
           <button
@@ -88,9 +105,46 @@ export default function AdminDashboard() {
     loadOverview();
   };
 
+  const handleSaveBillingSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBillingSaveMsg('');
+    await apiRequest('/api/admin/billing/settings', {
+      method: 'PUT',
+      body: JSON.stringify(billingForm),
+    });
+    setBillingSaveMsg('Configuración de tarifas y cobros guardada.');
+    setTimeout(() => setBillingSaveMsg(''), 3500);
+    loadOverview();
+  };
+
+  const handleOrderStatus = async (orderId: number, status: 'paid' | 'rejected') => {
+    await apiRequest(`/api/admin/billing/orders/${orderId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    loadOverview();
+  };
+
+  const handleGrantCredit = async (companyId: number, delta: number) => {
+    await apiRequest(`/api/admin/companies/${companyId}/credits`, {
+      method: 'POST',
+      body: JSON.stringify({ delta }),
+    });
+    loadOverview();
+  };
+
   const exportHiresCsv = () => {
     if (!data?.hires) return;
-    const headers = ['Empresa', 'Vacante', 'Zona', 'Candidato', 'Email', 'Telefono', 'Confirmado_Candidato', 'Fecha'];
+    const headers = [
+      'Empresa',
+      'Vacante',
+      'Zona',
+      'Candidato',
+      'Email',
+      'Telefono',
+      'Confirmado_Candidato',
+      'Fecha',
+    ];
     const rows = data.hires.map((h: any) => [
       `"${(h.company_name || '').replace(/"/g, '""')}"`,
       `"${(h.job_title || '').replace(/"/g, '""')}"`,
@@ -98,7 +152,11 @@ export default function AdminDashboard() {
       `"${(h.candidate_name || '').replace(/"/g, '""')}"`,
       `"${h.candidate_email || ''}"`,
       `"${h.candidate_phone || ''}"`,
-      h.candidate_confirmed_hire === 1 ? 'Si' : h.candidate_confirmed_hire === -1 ? 'No' : 'Pendiente',
+      h.candidate_confirmed_hire === 1
+        ? 'Si'
+        : h.candidate_confirmed_hire === -1
+        ? 'No'
+        : 'Pendiente',
       `"${h.hired_at || h.updated_at || ''}"`,
     ]);
     const csv = [headers.join(','), ...rows.map((r: string[]) => r.join(','))].join('\n');
@@ -111,16 +169,21 @@ export default function AdminDashboard() {
     URL.revokeObjectURL(url);
   };
 
+  const whatsappUrl = (phone: string, text: string) => {
+    const clean = String(phone || '').replace(/[^\d]/g, '');
+    return `https://wa.me/${clean}?text=${encodeURIComponent(text)}`;
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-6">
       <div className="ct-gradient rounded-2xl p-6 text-white">
         <h1 className="font-display text-2xl font-extrabold flex items-center gap-2">
           <ShieldCheck className="h-6 w-6 text-emerald-300" />
-          Control de Contrataciones y Moderación — Empleos Hoy
+          Centro de Cobros, Contrataciones y Moderación — Empleos Hoy
         </h1>
         <p className="text-xs sm:text-sm text-blue-100 mt-1">
-          Supervisa contrataciones reales, motivos de cierre de vacantes, verificación de empresas
-          y reportes.
+          Configura tarifas por anuncio, aprueba pagos de empresas, monitorea consumo y contacta por
+          WhatsApp en 1 clic.
         </p>
       </div>
 
@@ -128,25 +191,60 @@ export default function AdminDashboard() {
         <div className="h-64 rounded-2xl bg-white border border-slate-200 animate-pulse" />
       ) : (
         <>
-          <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3.5">
+          <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-7 gap-3">
             {[
-              { label: 'Contratados portal', val: data.stats.hired_count, color: 'text-emerald-700' },
-              { label: 'Confirmados por candidato', val: data.stats.confirmed_hires, color: 'text-emerald-600' },
-              { label: 'Vacantes cerradas', val: data.stats.closed_jobs, color: 'text-slate-800' },
-              { label: 'Vacantes activas', val: data.stats.active_jobs, color: 'text-[#0d3878]' },
-              { label: 'Empresas verificadas', val: `${data.stats.verified_companies}/${data.stats.companies}`, color: 'text-[#0052cc]' },
-              { label: 'Postulaciones', val: data.stats.applications, color: 'text-[#ff5a00]' },
+              {
+                label: 'Ingresos cobrados',
+                val: `$${data.billing_stats?.total_revenue_usd || 0}`,
+                color: 'text-emerald-700',
+              },
+              {
+                label: 'Pagos por verificar',
+                val: `${data.billing_stats?.pending_payments_count || 0} ($${
+                  data.billing_stats?.pending_payments_usd || 0
+                })`,
+                color: 'text-amber-700',
+              },
+              {
+                label: 'Contratados portal',
+                val: data.stats.hired_count,
+                color: 'text-emerald-600',
+              },
+              {
+                label: 'Vacantes activas',
+                val: data.stats.active_jobs,
+                color: 'text-[#0d3878]',
+              },
+              {
+                label: 'Vacantes cerradas',
+                val: data.stats.closed_jobs,
+                color: 'text-slate-700',
+              },
+              {
+                label: 'Empresas verificadas',
+                val: `${data.stats.verified_companies}/${data.stats.companies}`,
+                color: 'text-[#0052cc]',
+              },
+              {
+                label: 'Postulaciones',
+                val: data.stats.applications,
+                color: 'text-[#ff5a00]',
+              },
             ].map((k) => (
-              <div key={k.label} className="rounded-2xl border border-slate-200 bg-white p-4">
+              <div key={k.label} className="rounded-2xl border border-slate-200 bg-white p-3.5">
                 <p className="text-[11px] font-semibold text-slate-500">{k.label}</p>
-                <p className={`text-2xl font-extrabold mt-1 ${k.color}`}>{k.val}</p>
+                <p className={`text-xl font-extrabold mt-1 ${k.color}`}>{k.val}</p>
               </div>
             ))}
           </div>
 
           <div className="flex flex-wrap gap-2">
             {[
-              { id: 'hires', label: `Contrataciones y Cierres (${data.hires?.length || 0})` },
+              {
+                id: 'billing',
+                label: `Cobros y Planes (${data.payment_orders?.length || 0})`,
+              },
+              { id: 'hires', label: `Contrataciones (${data.hires?.length || 0})` },
               { id: 'companies', label: `Empresas (${data.companies.length})` },
               { id: 'jobs', label: `Vacantes (${data.jobs.length})` },
               { id: 'reports', label: `Reportes (${data.reports.length})` },
@@ -165,9 +263,284 @@ export default function AdminDashboard() {
             ))}
           </div>
 
+          {/* TAB: BILLING & MONITORING */}
+          {tab === 'billing' && (
+            <div className="space-y-6">
+              {/* Settings Form */}
+              <form
+                onSubmit={handleSaveBillingSettings}
+                className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                  <div>
+                    <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                      <DollarSign className="h-5 w-5 text-emerald-600" />
+                      Modelo de cobro y tarifas por anuncio
+                    </h2>
+                    <p className="text-xs text-slate-500">
+                      Activa el cobro obligatorio por anuncio cuando quieras empezar a cobrar cada
+                      vacante publicada.
+                    </p>
+                  </div>
+
+                  <label className="inline-flex items-center gap-2.5 rounded-xl border border-blue-200 bg-blue-50 px-4 py-2 text-xs font-bold text-[#0d3878] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={billingForm.require_payment_per_job}
+                      onChange={(e) =>
+                        setBillingForm({
+                          ...billingForm,
+                          require_payment_per_job: e.target.checked,
+                        })
+                      }
+                    />
+                    Cobrar por cada anuncio estándar
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Anuncio estándar ($ USD)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={billingForm.price_standard_job}
+                      onChange={(e) =>
+                        setBillingForm({
+                          ...billingForm,
+                          price_standard_job: Number(e.target.value),
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Anuncio destacado ($ USD)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={billingForm.price_featured_job}
+                      onChange={(e) =>
+                        setBillingForm({
+                          ...billingForm,
+                          price_featured_job: Number(e.target.value),
+                        })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Pack 5 anuncios ($ USD)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={billingForm.price_pack_5}
+                      onChange={(e) =>
+                        setBillingForm({ ...billingForm, price_pack_5: Number(e.target.value) })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      WhatsApp de cobranza
+                    </label>
+                    <input
+                      type="text"
+                      value={billingForm.billing_whatsapp}
+                      onChange={(e) =>
+                        setBillingForm({ ...billingForm, billing_whatsapp: e.target.value })
+                      }
+                      placeholder="584145550000"
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Instrucciones de pago visibles para empresas (Pago Móvil / Banco / Zelle / Binance)
+                    </label>
+                    <input
+                      type="text"
+                      value={billingForm.payment_instructions}
+                      onChange={(e) =>
+                        setBillingForm({ ...billingForm, payment_instructions: e.target.value })
+                      }
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-emerald-700">{billingSaveMsg}</span>
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#0052cc] hover:bg-[#0d3878] px-5 py-2 text-xs font-bold text-white"
+                  >
+                    Guardar tarifas y datos de cobro
+                  </button>
+                </div>
+              </form>
+
+              {/* Payment Orders */}
+              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 font-display font-bold text-sm text-slate-900 flex items-center gap-2">
+                  <CreditCard className="h-4 w-4 text-[#0052cc]" />
+                  Órdenes de pago por verificar ({data.payment_orders?.length || 0})
+                </div>
+                {(!data.payment_orders || data.payment_orders.length === 0) ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    Aún no hay órdenes de pago registradas. Cuando una empresa publique un anuncio
+                    pago o solicite un Pack 5, aparecerá aquí para aprobarlo.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {data.payment_orders.map((o: any) => (
+                      <div
+                        key={o.id}
+                        className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-slate-900">
+                              Orden #{o.id} — {o.company_name}
+                            </span>
+                            <span className="font-extrabold text-emerald-700 text-sm">
+                              ${o.amount_usd} USD
+                            </span>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                                o.status === 'paid'
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : o.status === 'rejected'
+                                  ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  : 'bg-amber-50 text-amber-800 border border-amber-200'
+                              }`}
+                            >
+                              {o.status === 'paid'
+                                ? 'Pagado'
+                                : o.status === 'rejected'
+                                ? 'Rechazado'
+                                : 'Pendiente'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-600 mt-0.5">
+                            Concepto:{' '}
+                            <strong>
+                              {o.plan_type === 'featured_job'
+                                ? 'Anuncio Destacado'
+                                : o.plan_type === 'pack_5'
+                                ? 'Pack 5 Anuncios'
+                                : 'Anuncio Estándar'}
+                            </strong>
+                            {o.job_title ? ` (${o.job_title})` : ''} • Método: {o.payment_method} •
+                            Ref: <strong>{o.reference_code || 'Sin referencia aún'}</strong> •{' '}
+                            {timeAgoEs(o.created_at)}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          {(o.company_whatsapp || o.company_phone) && (
+                            <a
+                              href={whatsappUrl(
+                                o.company_whatsapp || o.company_phone,
+                                `Hola ${o.company_name}, te escribimos de Empleos Hoy sobre la Orden #${o.id} ($${o.amount_usd} USD) para activar tu publicación.`
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              WhatsApp
+                            </a>
+                          )}
+                          {o.status === 'pending' && (
+                            <>
+                              <button
+                                onClick={() => handleOrderStatus(o.id, 'paid')}
+                                className="rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white"
+                              >
+                                ✓ Aprobar pago y activar
+                              </button>
+                              <button
+                                onClick={() => handleOrderStatus(o.id, 'rejected')}
+                                className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700"
+                              >
+                                Rechazar
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Per-Company Monitoring & Direct Collection */}
+              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 font-display font-bold text-sm text-slate-900">
+                  Monitoreo por empresa (anuncios publicados, contratados y cobranza directa)
+                </div>
+                <div className="divide-y divide-slate-100">
+                  {(data.company_consumption || []).map((cc: any) => (
+                    <div
+                      key={cc.id}
+                      className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                    >
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-sm text-slate-900">{cc.name}</span>
+                          {cc.is_verified && <BadgeCheck className="h-4 w-4 text-[#0052cc]" />}
+                          <span className="rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-bold text-[#0d3878]">
+                            {cc.job_credits} crédito(s)
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 mt-0.5">
+                          Anuncios totales: <strong>{cc.total_jobs}</strong> (Activos:{' '}
+                          {cc.active_jobs}) • Contratados: <strong>{cc.hired_count}</strong> •
+                          Pagado: <strong className="text-emerald-700">${cc.total_paid_usd} USD</strong>{' '}
+                          • {cc.owner_email}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          onClick={() => handleGrantCredit(cc.id, 1)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                          title="Dar 1 crédito de publicación"
+                        >
+                          <Plus className="h-3.5 w-3.5" />1 crédito
+                        </button>
+                        {(cc.whatsapp || cc.owner_phone) && (
+                          <a
+                            href={whatsappUrl(
+                              cc.whatsapp || cc.owner_phone,
+                              `Hola equipo de ${cc.name}, te saludamos de Empleos Hoy. Vemos que tienes ${cc.total_jobs} vacante(s) publicadas en nuestro portal de Guanare; te escribimos para coordinar tus anuncios o paquetes promocionales.`
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 text-xs font-bold text-white"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            Cobrar / WhatsApp
+                          </a>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {tab === 'hires' && (
             <div className="space-y-5">
-              {/* Breakdown of Job Closures */}
               <div className="rounded-2xl border border-slate-200 bg-white p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
                   <h2 className="font-display font-bold text-sm text-slate-900">
@@ -203,7 +576,6 @@ export default function AdminDashboard() {
                 )}
               </div>
 
-              {/* Hires Detail List */}
               <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-100 flex items-center gap-2 font-display font-bold text-sm text-slate-900">
                   <Award className="h-4 w-4 text-emerald-600" />
@@ -242,10 +614,10 @@ export default function AdminDashboard() {
                             }`}
                           >
                             {h.candidate_confirmed_hire === 1
-                              ? '✓ Doble confirmación (Empresa + Candidato)'
+                              ? '✓ Doble confirmación'
                               : h.candidate_confirmed_hire === -1
-                              ? 'Candidato indicó que sigue buscando'
-                              : 'Reportado por empresa (sin confirmar candidato)'}
+                              ? 'Candidato sigue buscando'
+                              : 'Reportado por empresa'}
                           </span>
                           <span className="text-[11px] text-slate-400">
                             {timeAgoEs(h.hired_at || h.updated_at)}

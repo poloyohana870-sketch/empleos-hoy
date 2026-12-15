@@ -22,6 +22,8 @@ export interface Company {
   description?: string;
   logo_color: string;
   is_verified: boolean;
+  job_credits?: number;
+  plan_name?: string;
   avg_rating?: number;
   reviews_count?: number;
   active_jobs_count?: number;
@@ -70,6 +72,7 @@ export interface Job {
   benefits: string[];
   screening_questions: ScreeningQuestion[];
   status: 'active' | 'paused' | 'closed' | 'rejected';
+  payment_status?: 'free' | 'pending_payment' | 'paid';
   views_count: number;
   applicants_count: number;
   new_applicants_count?: number;

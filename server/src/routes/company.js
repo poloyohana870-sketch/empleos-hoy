@@ -4,6 +4,7 @@ const { db, safeJsonParse, nowIso } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { computeMatchScore } = require('../utils/matching');
 const { readCvFile } = require('../utils/storage');
+const { getBillingSettings } = require('../utils/billing');
 
 const router = express.Router();
 
@@ -141,20 +142,47 @@ router.post('/jobs', async (req, res) => {
     requirements = [],
     benefits = [],
     screening_questions = [],
+    payment_method = 'Pago Móvil',
+    reference_code = '',
   } = req.body || {};
 
   if (!title || !category || !zone || !description) {
     return res.status(400).json({ error: 'Título, categoría, zona y descripción son obligatorios.' });
   }
 
+  const settings = await getBillingSettings();
+  const wantsFeatured = Boolean(is_featured);
+  const needsPayment = settings.require_payment_per_job || wantsFeatured;
+
   const now = nowIso();
+  let initialStatus = 'active';
+  let paymentStatus = 'free';
+  let finalFeatured = wantsFeatured ? 1 : 0;
+  let orderId = null;
+  let amountUsd = 0;
+
+  if (needsPayment) {
+    if (!wantsFeatured && Number(company.job_credits || 0) > 0) {
+      await db.execute('UPDATE companies SET job_credits = job_credits - 1 WHERE id = ?', [
+        company.id,
+      ]);
+      initialStatus = 'active';
+      paymentStatus = 'paid';
+    } else {
+      initialStatus = 'paused';
+      paymentStatus = 'pending_payment';
+      finalFeatured = 0; // Activated once admin confirms payment
+      amountUsd = wantsFeatured ? settings.price_featured_job : settings.price_standard_job;
+    }
+  }
+
   const result = await db.execute(
     `INSERT INTO jobs (
       company_id, title, category, zone, modality, contract_type, experience_level,
       salary_min, salary_max, salary_currency, salary_period, show_salary,
       vacancies_count, is_urgent, is_featured, description,
-      requirements, benefits, screening_questions, status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)`,
+      requirements, benefits, screening_questions, status, payment_status, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       company.id,
       String(title).trim(),
@@ -170,17 +198,51 @@ router.post('/jobs', async (req, res) => {
       show_salary ? 1 : 0,
       Math.max(1, Number(vacancies_count) || 1),
       is_urgent ? 1 : 0,
-      is_featured ? 1 : 0,
+      finalFeatured,
       String(description).trim(),
       JSON.stringify(Array.isArray(requirements) ? requirements : []),
       JSON.stringify(Array.isArray(benefits) ? benefits : []),
       JSON.stringify(Array.isArray(screening_questions) ? screening_questions : []),
+      initialStatus,
+      paymentStatus,
       now,
       now,
     ]
   );
 
-  res.status(201).json({ id: result.lastInsertRowid, message: 'Vacante publicada exitosamente.' });
+  const jobId = result.lastInsertRowid;
+
+  if (paymentStatus === 'pending_payment') {
+    const planType = wantsFeatured ? 'featured_job' : 'single_job';
+    const orderRes = await db.execute(
+      `INSERT INTO payment_orders (company_id, job_id, plan_type, amount_usd, payment_method, reference_code, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?)`,
+      [
+        company.id,
+        jobId,
+        planType,
+        amountUsd,
+        String(payment_method || 'Pago Móvil'),
+        String(reference_code || '').trim(),
+        now,
+      ]
+    );
+    orderId = orderRes.lastInsertRowid;
+    return res.status(201).json({
+      id: jobId,
+      requires_payment: true,
+      order_id: orderId,
+      amount_usd: amountUsd,
+      message:
+        'Vacante guardada como pendiente de pago. Reporta tu pago o coordina por WhatsApp para activarla.',
+    });
+  }
+
+  res.status(201).json({
+    id: jobId,
+    requires_payment: false,
+    message: 'Vacante publicada exitosamente.',
+  });
 });
 
 router.put('/jobs/:id', async (req, res) => {
@@ -193,7 +255,12 @@ router.put('/jobs/:id', async (req, res) => {
   if (!job) return res.status(404).json({ error: 'Vacante no encontrada.' });
 
   const body = req.body || {};
-  const nextStatus = ['active', 'paused', 'closed'].includes(body.status) ? body.status : job.status;
+  let nextStatus = ['active', 'paused', 'closed'].includes(body.status) ? body.status : job.status;
+  if (job.payment_status === 'pending_payment' && nextStatus === 'active') {
+    return res
+      .status(402)
+      .json({ error: 'Esta vacante requiere confirmación de pago antes de activarse.' });
+  }
 
   await db.execute(
     `UPDATE jobs
@@ -579,6 +646,93 @@ router.get('/talents', async (req, res) => {
   }));
 
   res.json({ talents });
+});
+
+router.get('/billing', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+
+  const settings = await getBillingSettings();
+  const orders = await db.queryAll(
+    `SELECT po.*, j.title as job_title
+     FROM payment_orders po
+     LEFT JOIN jobs j ON j.id = po.job_id
+     WHERE po.company_id = ?
+     ORDER BY po.created_at DESC, po.id DESC`,
+    [company.id]
+  );
+
+  res.json({
+    settings,
+    company: {
+      id: company.id,
+      name: company.name,
+      job_credits: Number(company.job_credits || 0),
+      plan_name: company.plan_name || 'Estándar',
+    },
+    orders,
+  });
+});
+
+router.post('/billing/orders', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+
+  const {
+    job_id = null,
+    plan_type = 'single_job',
+    payment_method = 'Pago Móvil',
+    reference_code = '',
+    notes = '',
+  } = req.body || {};
+
+  const settings = await getBillingSettings();
+  let amountUsd = settings.price_standard_job;
+  if (plan_type === 'featured_job') amountUsd = settings.price_featured_job;
+  else if (plan_type === 'pack_5') amountUsd = settings.price_pack_5;
+
+  const result = await db.execute(
+    `INSERT INTO payment_orders (company_id, job_id, plan_type, amount_usd, payment_method, reference_code, notes, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)`,
+    [
+      company.id,
+      job_id ? Number(job_id) : null,
+      String(plan_type),
+      amountUsd,
+      String(payment_method),
+      String(reference_code).trim(),
+      String(notes).trim(),
+      nowIso(),
+    ]
+  );
+
+  res.status(201).json({ id: result.lastInsertRowid, amount_usd: amountUsd });
+});
+
+router.patch('/billing/orders/:orderId', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  const orderId = Number(req.params.orderId);
+  const order = await db.queryOne('SELECT * FROM payment_orders WHERE id = ? AND company_id = ?', [
+    orderId,
+    company.id,
+  ]);
+  if (!order) return res.status(404).json({ error: 'Orden de pago no encontrada.' });
+
+  const { payment_method, reference_code, notes } = req.body || {};
+  await db.execute(
+    `UPDATE payment_orders
+     SET payment_method = ?, reference_code = ?, notes = ?
+     WHERE id = ? AND company_id = ?`,
+    [
+      payment_method !== undefined ? String(payment_method) : order.payment_method,
+      reference_code !== undefined ? String(reference_code).trim() : order.reference_code,
+      notes !== undefined ? String(notes).trim() : order.notes,
+      orderId,
+      company.id,
+    ]
+  );
+
+  res.json({ ok: true });
 });
 
 module.exports = router;

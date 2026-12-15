@@ -5,6 +5,7 @@ import {
   Briefcase,
   Building2,
   CheckCircle2,
+  CreditCard,
   Download,
   Eye,
   FileText,
@@ -15,6 +16,7 @@ import {
   PlayCircle,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -36,7 +38,7 @@ export default function CompanyDashboard() {
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (searchParams.get('tab') as any) || 'vacantes';
 
-  const [tab, setTab] = useState<'vacantes' | 'publicar' | 'ats' | 'talentos' | 'perfil'>(
+  const [tab, setTab] = useState<'vacantes' | 'publicar' | 'ats' | 'talentos' | 'pagos' | 'perfil'>(
     initialTab
   );
   const [company, setCompany] = useState<Company | null>(null);
@@ -59,6 +61,7 @@ export default function CompanyDashboard() {
     show_salary: true,
     vacancies_count: 1,
     is_urgent: false,
+    is_featured: false,
     description: '',
     requirementsText: '',
     benefitsText: '',
@@ -109,9 +112,18 @@ export default function CompanyDashboard() {
   const [chatApplicationId, setChatApplicationId] = useState<number | null>(null);
   const [chatCandidateName, setChatCandidateName] = useState('');
 
+  // Billing & Orders state
+  const [billing, setBilling] = useState<{
+    settings: any;
+    company: { id: number; name: string; job_credits: number; plan_name: string };
+    orders: any[];
+  } | null>(null);
+  const [refEdits, setRefEdits] = useState<Record<number, { method: string; ref: string }>>({});
+  const [billingMsg, setBillingMsg] = useState('');
+
   useEffect(() => {
     const t = searchParams.get('tab') as any;
-    if (t && ['vacantes', 'publicar', 'ats', 'talentos', 'perfil'].includes(t)) {
+    if (t && ['vacantes', 'publicar', 'ats', 'talentos', 'pagos', 'perfil'].includes(t)) {
       setTab(t);
     }
   }, [searchParams]);
@@ -123,9 +135,13 @@ export default function CompanyDashboard() {
     }
     setLoading(true);
     try {
-      const res = await apiRequest<{ jobs: Job[]; company: Company }>('/api/company/jobs');
+      const [res, billRes] = await Promise.all([
+        apiRequest<{ jobs: Job[]; company: Company }>('/api/company/jobs'),
+        apiRequest<{ settings: any; company: any; orders: any[] }>('/api/company/billing'),
+      ]);
       setJobs(res.jobs);
       setCompany(res.company);
+      setBilling(billRes);
     } finally {
       setLoading(false);
     }
@@ -182,7 +198,7 @@ export default function CompanyDashboard() {
     );
   }
 
-  const switchTab = (next: 'vacantes' | 'publicar' | 'ats' | 'talentos' | 'perfil') => {
+  const switchTab = (next: 'vacantes' | 'publicar' | 'ats' | 'talentos' | 'pagos' | 'perfil') => {
     setTab(next);
     setSearchParams({ tab: next });
   };
@@ -203,6 +219,7 @@ export default function CompanyDashboard() {
       show_salary: true,
       vacancies_count: 1,
       is_urgent: false,
+      is_featured: false,
       description: '',
       requirementsText: '',
       benefitsText: '',
@@ -226,6 +243,7 @@ export default function CompanyDashboard() {
       show_salary: job.show_salary,
       vacancies_count: job.vacancies_count,
       is_urgent: job.is_urgent,
+      is_featured: job.is_featured,
       description: job.description,
       requirementsText: job.requirements.join('\n'),
       benefitsText: job.benefits.join('\n'),
@@ -256,16 +274,49 @@ export default function CompanyDashboard() {
         body: JSON.stringify(payload),
       });
       setJobMsg('¡Vacante actualizada!');
+      resetJobForm();
+      await loadCompanyData();
+      switchTab('vacantes');
     } else {
-      await apiRequest('/api/company/jobs', {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      });
-      setJobMsg('¡Vacante publicada en Empleos Hoy!');
+      const res = await apiRequest<{ requires_payment?: boolean; amount_usd?: number; message?: string }>(
+        '/api/company/jobs',
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        }
+      );
+      resetJobForm();
+      await loadCompanyData();
+      if (res.requires_payment) {
+        setJobMsg(
+          `Vacante creada como pendiente de pago ($${res.amount_usd} USD). Reporta tu referencia aquí para activarla.`
+        );
+        switchTab('pagos');
+      } else {
+        setJobMsg(res.message || '¡Vacante publicada en Empleos Hoy!');
+        switchTab('vacantes');
+      }
     }
-    resetJobForm();
-    await loadCompanyData();
-    switchTab('vacantes');
+  };
+
+  const handleRequestPack = async (planType: 'pack_5' | 'featured_job', jobId: number | null = null) => {
+    setBillingMsg('');
+    await apiRequest('/api/company/billing/orders', {
+      method: 'POST',
+      body: JSON.stringify({ plan_type: planType, job_id: jobId }),
+    });
+    setBillingMsg('Orden generada. Ingresa tu número de referencia de pago o contáctanos por WhatsApp.');
+    loadCompanyData();
+  };
+
+  const handleSubmitOrderReference = async (orderId: number) => {
+    const edit = refEdits[orderId] || { method: 'Pago Móvil', ref: '' };
+    await apiRequest(`/api/company/billing/orders/${orderId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ payment_method: edit.method, reference_code: edit.ref }),
+    });
+    setBillingMsg('Referencia enviada. El equipo de Empleos Hoy la verificará y activará tu anuncio.');
+    loadCompanyData();
   };
 
   const handleToggleJobStatus = async (job: Job) => {
@@ -554,6 +605,13 @@ export default function CompanyDashboard() {
           },
           ...(atsJob ? [{ id: 'ats', label: `Candidatos: ${atsJob.title}`, icon: Users }] : []),
           { id: 'talentos', label: 'Buscar en Base de CVs', icon: Search },
+          {
+            id: 'pagos',
+            label: `Planes y Pagos${
+              billing?.orders?.some((o) => o.status === 'pending') ? ' •' : ''
+            }`,
+            icon: CreditCard,
+          },
           { id: 'perfil', label: 'Perfil de Empresa', icon: Building2 },
         ].map((t) => {
           const Icon = t.icon;
@@ -631,6 +689,16 @@ export default function CompanyDashboard() {
                             ✓ {j.hired_count} contratado(s)
                           </span>
                         )}
+                        {j.payment_status === 'pending_payment' && (
+                          <span className="rounded-full bg-amber-100 border border-amber-300 px-2.5 py-0.5 text-[10px] font-bold text-amber-900">
+                            Pendiente de pago
+                          </span>
+                        )}
+                        {j.is_featured && (
+                          <span className="rounded-full bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-[10px] font-bold text-amber-800">
+                            ★ Destacada
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-500 mt-1">
                         {j.zone} • {j.modality} • {j.contract_type} •{' '}
@@ -674,20 +742,41 @@ export default function CompanyDashboard() {
                       >
                         Editar
                       </button>
-                      <button
-                        onClick={() => handleToggleJobStatus(j)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
-                      >
-                        {j.status === 'active' ? (
-                          <>
-                            <PauseCircle className="h-3.5 w-3.5" /> Pausar
-                          </>
-                        ) : (
-                          <>
-                            <PlayCircle className="h-3.5 w-3.5" /> Activar
-                          </>
-                        )}
-                      </button>
+                      {j.payment_status === 'pending_payment' ? (
+                        <button
+                          onClick={() => switchTab('pagos')}
+                          className="inline-flex items-center gap-1 rounded-xl bg-amber-500 hover:bg-amber-600 px-3 py-2 text-xs font-bold text-white"
+                        >
+                          <CreditCard className="h-3.5 w-3.5" /> Reportar pago
+                        </button>
+                      ) : (
+                        <button
+                          onClick={() => handleToggleJobStatus(j)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-300 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                        >
+                          {j.status === 'active' ? (
+                            <>
+                              <PauseCircle className="h-3.5 w-3.5" /> Pausar
+                            </>
+                          ) : (
+                            <>
+                              <PlayCircle className="h-3.5 w-3.5" /> Activar
+                            </>
+                          )}
+                        </button>
+                      )}
+                      {j.status === 'active' && !j.is_featured && (
+                        <button
+                          onClick={async () => {
+                            await handleRequestPack('featured_job', j.id);
+                            switchTab('pagos');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-800 hover:bg-amber-100"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Destacar (${billing?.settings?.price_featured_job ?? 10})
+                        </button>
+                      )}
                       {j.status !== 'closed' && (
                         <button
                           onClick={() => openClosureModal(j)}
@@ -894,7 +983,41 @@ export default function CompanyDashboard() {
                     />
                     Marcar como contratación urgente
                   </label>
+                  {!editingJobId && (
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold text-amber-800">
+                      <input
+                        type="checkbox"
+                        checked={jobForm.is_featured}
+                        onChange={(e) => setJobForm({ ...jobForm, is_featured: e.target.checked })}
+                      />
+                      Anuncio Destacado (${billing?.settings?.price_featured_job ?? 10} USD — aparece primero)
+                    </label>
+                  )}
                 </div>
+
+                {!editingJobId && billing && (
+                  <div className="sm:col-span-2 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-[#0d3878]">
+                    {jobForm.is_featured ? (
+                      <span>
+                        <strong>Anuncio Destacado:</strong> ${billing.settings.price_featured_job} USD. Al publicar podrás reportar tu Pago Móvil / Zelle o escribirnos por WhatsApp para activarlo.
+                      </span>
+                    ) : billing.settings.require_payment_per_job ? (
+                      billing.company.job_credits > 0 ? (
+                        <span>
+                          Tienes <strong>{billing.company.job_credits} crédito(s)</strong> disponibles. Esta publicación consumirá 1 crédito y se activará al instante.
+                        </span>
+                      ) : (
+                        <span>
+                          <strong>Tarifa por anuncio estándar:</strong> ${billing.settings.price_standard_job} USD (o compra un paquete de 5 por ${billing.settings.price_pack_5} USD en <em>Planes y Pagos</em>).
+                        </span>
+                      )
+                    ) : (
+                      <span>
+                        <strong>Publicación estándar gratuita activa.</strong> Puedes publicar sin costo o marcar "Anuncio Destacado" para aparecer en los primeros lugares.
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -1581,7 +1704,207 @@ export default function CompanyDashboard() {
             </div>
           )}
 
-          {/* TAB 5: COMPANY PROFILE */}
+          {/* TAB 5: BILLING & PLANS */}
+          {tab === 'pagos' && billing && (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
+                  <p className="text-xs font-bold uppercase text-slate-500">Anuncio Estándar</p>
+                  <p className="text-3xl font-extrabold text-[#0d3878]">
+                    {billing.settings.require_payment_per_job
+                      ? `$${billing.settings.price_standard_job} USD`
+                      : 'Gratis'}
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Publicación completa con filtros ATS, chat con candidatos y descarga de CVs.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('publicar')}
+                    className="mt-2 w-full rounded-xl border border-[#0052cc] py-2 text-xs font-bold text-[#0052cc] hover:bg-blue-50"
+                  >
+                    Publicar vacante
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border-2 border-amber-300 bg-amber-50/40 p-5 space-y-2">
+                  <p className="text-xs font-bold uppercase text-amber-800">★ Anuncio Destacado</p>
+                  <p className="text-3xl font-extrabold text-amber-700">
+                    ${billing.settings.price_featured_job} USD
+                  </p>
+                  <p className="text-xs text-slate-700">
+                    Aparece en los primeros lugares del buscador de Guanare con etiqueta dorada.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('publicar')}
+                    className="mt-2 w-full rounded-xl bg-amber-600 hover:bg-amber-700 py-2 text-xs font-bold text-white"
+                  >
+                    Publicar destacada
+                  </button>
+                </div>
+
+                <div className="rounded-2xl border-2 border-[#0052cc] bg-blue-50/40 p-5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-bold uppercase text-[#0d3878]">Pack 5 Anuncios</p>
+                    <span className="rounded-full bg-[#0052cc] px-2 py-0.5 text-[10px] font-bold text-white">
+                      Créditos: {billing.company.job_credits}
+                    </span>
+                  </div>
+                  <p className="text-3xl font-extrabold text-[#0d3878]">
+                    ${billing.settings.price_pack_5} USD
+                  </p>
+                  <p className="text-xs text-slate-700">
+                    Ahorra comprando 5 créditos de publicación para usarlos cuando necesites contratar.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => handleRequestPack('pack_5')}
+                    className="mt-2 w-full rounded-xl bg-[#0052cc] hover:bg-[#0d3878] py-2 text-xs font-bold text-white"
+                  >
+                    Solicitar Pack 5
+                  </button>
+                </div>
+              </div>
+
+              {/* Payment Instructions & Official Billing WhatsApp */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <h3 className="font-display font-bold text-sm text-slate-900">
+                    Datos para realizar tu pago (Empleos Hoy)
+                  </h3>
+                  <p className="text-xs text-slate-700 mt-1">
+                    {billing.settings.payment_instructions}
+                  </p>
+                </div>
+                <a
+                  href={`https://wa.me/${String(billing.settings.billing_whatsapp || '').replace(
+                    /[^\d]/g,
+                    ''
+                  )}?text=${encodeURIComponent(
+                    `Hola equipo de Empleos Hoy, soy de ${company?.name} y quiero reportar/coordinar un pago de anuncio.`
+                  )}`}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white shrink-0"
+                >
+                  <MessageCircle className="h-4 w-4" />
+                  Enviar comprobante por WhatsApp
+                </a>
+              </div>
+
+              {billingMsg && (
+                <div className="rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-3 text-xs font-bold text-emerald-800">
+                  {billingMsg}
+                </div>
+              )}
+
+              {/* Orders History & Reference Reporting */}
+              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 font-display font-bold text-sm text-slate-900">
+                  Mis Órdenes y Pagos ({billing.orders.length})
+                </div>
+                {billing.orders.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    No tienes órdenes de pago registradas todavía.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {billing.orders.map((o) => {
+                      const edit = refEdits[o.id] || {
+                        method: o.payment_method || 'Pago Móvil',
+                        ref: o.reference_code || '',
+                      };
+                      return (
+                        <div
+                          key={o.id}
+                          className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+                        >
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="font-bold text-sm text-slate-900">
+                                Orden #{o.id} —{' '}
+                                {o.plan_type === 'featured_job'
+                                  ? 'Anuncio Destacado'
+                                  : o.plan_type === 'pack_5'
+                                  ? 'Pack 5 Anuncios'
+                                  : 'Anuncio Estándar'}
+                              </span>
+                              <span className="font-extrabold text-emerald-700 text-sm">
+                                ${o.amount_usd} USD
+                              </span>
+                              <span
+                                className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                                  o.status === 'paid'
+                                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                    : o.status === 'rejected'
+                                    ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                    : 'bg-amber-50 text-amber-800 border border-amber-200'
+                                }`}
+                              >
+                                {o.status === 'paid'
+                                  ? 'Pagado y Activo'
+                                  : o.status === 'rejected'
+                                  ? 'Rechazado'
+                                  : 'Pendiente verificación'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {o.job_title ? `Vacante: ${o.job_title} • ` : ''}
+                              {timeAgoEs(o.created_at)}
+                              {o.reference_code ? ` • Ref: ${o.reference_code}` : ''}
+                            </p>
+                          </div>
+
+                          {o.status === 'pending' && (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                value={edit.method}
+                                onChange={(e) =>
+                                  setRefEdits((prev) => ({
+                                    ...prev,
+                                    [o.id]: { ...edit, method: e.target.value },
+                                  }))
+                                }
+                                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                              >
+                                <option>Pago Móvil</option>
+                                <option>Transferencia</option>
+                                <option>Binance Pay</option>
+                                <option>Zelle</option>
+                                <option>Efectivo</option>
+                              </select>
+                              <input
+                                type="text"
+                                value={edit.ref}
+                                onChange={(e) =>
+                                  setRefEdits((prev) => ({
+                                    ...prev,
+                                    [o.id]: { ...edit, ref: e.target.value },
+                                  }))
+                                }
+                                placeholder="N° referencia o comprobante"
+                                className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => handleSubmitOrderReference(o.id)}
+                                className="rounded-lg bg-[#0052cc] px-3 py-1.5 text-xs font-bold text-white"
+                              >
+                                Reportar pago
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 6: COMPANY PROFILE */}
           {tab === 'perfil' && company && (
             <form
               onSubmit={handleSaveCompanyProfile}

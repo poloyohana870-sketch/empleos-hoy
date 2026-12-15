@@ -77,6 +77,7 @@ function createRunner(pgClient = null) {
           'job_alerts',
           'company_reviews',
           'job_reports',
+          'payment_orders',
         ]);
         const hasReturning = /\breturning\b/i.test(pgSql);
         const hasDoNothing = /\bon\s+conflict\b/i.test(pgSql);
@@ -279,6 +280,23 @@ async function initSchema() {
       content_base64 TEXT NOT NULL,
       updated_at ${nowDefault}
     )`,
+    `CREATE TABLE IF NOT EXISTS platform_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    )`,
+    `CREATE TABLE IF NOT EXISTS payment_orders (
+      id ${idCol},
+      company_id INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+      job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
+      plan_type TEXT NOT NULL,
+      amount_usd INTEGER DEFAULT 0,
+      payment_method TEXT DEFAULT 'Pago Móvil',
+      reference_code TEXT DEFAULT '',
+      notes TEXT DEFAULT '',
+      status TEXT DEFAULT 'pending' CHECK(status IN ('pending', 'paid', 'rejected')),
+      created_at ${nowDefault},
+      approved_at TEXT
+    )`,
   ];
 
   for (const stmt of statements) {
@@ -294,6 +312,9 @@ async function initSchema() {
     ['jobs', 'closure_reason', "TEXT DEFAULT ''"],
     ['jobs', 'closure_notes', "TEXT DEFAULT ''"],
     ['jobs', 'closed_at', 'TEXT'],
+    ['jobs', 'payment_status', "TEXT DEFAULT 'free'"],
+    ['companies', 'job_credits', 'INTEGER DEFAULT 0'],
+    ['companies', 'plan_name', "TEXT DEFAULT 'Estándar'"],
     ['applications', 'hired_at', 'TEXT'],
     ['applications', 'candidate_confirmed_hire', 'INTEGER DEFAULT 0'],
   ];
