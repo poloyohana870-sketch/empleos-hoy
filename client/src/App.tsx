@@ -44,10 +44,10 @@ export default function App() {
                   className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 px-3.5 py-2 text-xs font-bold text-white transition"
                 >
                   <MessageCircle className="h-4 w-4" />
-                  WhatsApp Oficial {BRAND.name}
+                  Atención Oficial WhatsApp
                 </a>
                 <div className="text-blue-200/70 text-center sm:text-right">
-                  © {new Date().getFullYear()} {BRAND.name} • Sin costos ocultos ni comisiones
+                  © {new Date().getFullYear()} {BRAND.name} • Portal de Empleo en Guanare y Portuguesa
                 </div>
               </div>
             </div>

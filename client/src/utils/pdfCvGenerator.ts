@@ -169,7 +169,7 @@ export function generateCandidatePdf(data: PrintableCvData) {
   doc.setFontSize(8);
   doc.setTextColor(148, 163, 184);
   doc.text(
-    'Hoja de Vida generada gratuitamente en Empleos Hoy — Guanare y Portuguesa',
+    'Hoja de Vida profesional generada en Empleos Hoy — Guanare y Portuguesa',
     margin,
     288
   );

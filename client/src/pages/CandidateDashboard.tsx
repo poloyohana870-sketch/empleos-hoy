@@ -327,7 +327,7 @@ export default function CandidateDashboard() {
               <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <h2 className="font-display font-bold text-slate-900">
-                    Tu Hoja de Vida en PDF (100% Gratis)
+                    Tu Hoja de Vida en PDF
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {profile.cv_filename

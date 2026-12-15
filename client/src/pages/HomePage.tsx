@@ -190,14 +190,14 @@ export default function HomePage() {
           <div className="max-w-3xl">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold text-blue-100 mb-3">
               <MapPin className="h-3.5 w-3.5 text-[#ff7a33]" />
-              Portal laboral 100% gratis de Guanare y Portuguesa
+              Portal laboral líder en Guanare y Portuguesa
             </span>
             <h1 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight">
               Encuentra tu próximo empleo en Guanare hoy
             </h1>
             <p className="mt-2 text-sm sm:text-base text-blue-100/90">
-              Conecta directamente con empresas verificadas sin pagar comisiones. Crea tu CV en PDF,
-              mide tu % de compatibilidad y chatea con reclutadores.
+              Conecta directamente con empresas verificadas de la región. Crea tu CV profesional en
+              PDF, mide tu % de compatibilidad y chatea directo con reclutadores.
             </p>
           </div>
 

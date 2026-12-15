@@ -153,7 +153,7 @@ export default function Navbar() {
                   onClick={() => openAuthModal('register', 'company')}
                   className="rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-bold text-slate-700 hover:border-[#0d3878] hover:text-[#0d3878] transition"
                 >
-                  Publicar gratis
+                  Publicar vacante
                 </button>
                 <button
                   onClick={() => openAuthModal('login', 'candidate')}
@@ -165,7 +165,7 @@ export default function Navbar() {
                   onClick={() => openAuthModal('register', 'candidate')}
                   className="rounded-lg bg-[#ff5a00] hover:bg-[#e55100] px-4 py-2 text-xs font-bold text-white shadow-xs transition"
                 >
-                  Crear CV gratis
+                  Crear CV
                 </button>
               </>
             ) : (
@@ -342,7 +342,7 @@ export default function Navbar() {
                     }}
                     className="flex-1 rounded-lg bg-[#ff5a00] py-2 text-xs font-bold text-white"
                   >
-                    Crear CV gratis
+                    Crear CV
                   </button>
                 </>
               ) : (

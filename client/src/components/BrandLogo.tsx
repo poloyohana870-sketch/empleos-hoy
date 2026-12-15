@@ -59,13 +59,13 @@ export default function BrandLogo({ light = false }: { light?: boolean }) {
             Guanare
           </p>
           <span
-            className={`rounded px-1.5 py-0.2 text-[9px] font-extrabold ${
+            className={`rounded px-1.5 py-0.2 text-[9px] font-extrabold tracking-wide ${
               light
-                ? 'bg-emerald-400/20 text-emerald-200'
-                : 'bg-emerald-500/15 text-emerald-700'
+                ? 'bg-white/15 text-blue-100'
+                : 'bg-blue-50 text-[#0d3878]'
             }`}
           >
-            100% GRATIS
+            PORTUGUESA
           </span>
         </div>
       </div>

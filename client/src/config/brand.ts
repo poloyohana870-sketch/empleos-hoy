@@ -3,7 +3,7 @@ export const BRAND = {
   shortFirst: 'empleos',
   shortSecond: 'hoy',
   region: 'Guanare y Portuguesa',
-  tagline: 'Bolsa de trabajo 100% gratis para candidatos y empresas de Guanare y Portuguesa.',
+  tagline: 'Conectamos el talento de Guanare y Portuguesa con empresas verificadas y oportunidades reales.',
   officialWhatsapp: import.meta.env.VITE_OFFICIAL_WHATSAPP || '584145550000',
   officialEmail: 'contacto@empleoshoy.com',
   primaryColor: '#0d3878',
