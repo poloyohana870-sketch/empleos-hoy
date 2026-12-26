@@ -115,7 +115,14 @@ export default function CompanyDashboard() {
   // Billing & Orders state
   const [billing, setBilling] = useState<{
     settings: any;
-    company: { id: number; name: string; job_credits: number; plan_name: string };
+    company: {
+      id: number;
+      name: string;
+      job_credits: number;
+      plan_name: string;
+      free_trial_until?: string;
+      has_free_trial?: boolean;
+    };
     orders: any[];
   } | null>(null);
   const [refEdits, setRefEdits] = useState<Record<number, { method: string; ref: string }>>({});
@@ -1001,6 +1008,14 @@ export default function CompanyDashboard() {
                       <span>
                         <strong>Anuncio Destacado:</strong> ${billing.settings.price_featured_job} USD. Al publicar podrás reportar tu Pago Móvil / Zelle o escribirnos por WhatsApp para activarlo.
                       </span>
+                    ) : billing.company.has_free_trial && billing.company.free_trial_until ? (
+                      <span>
+                        <strong>Pase Libre activo:</strong> Puedes publicar vacantes estándar sin costo hasta el{' '}
+                        <strong>
+                          {new Date(billing.company.free_trial_until).toLocaleDateString('es-VE')}
+                        </strong>
+                        .
+                      </span>
                     ) : billing.settings.require_payment_per_job ? (
                       billing.company.job_credits > 0 ? (
                         <span>
@@ -1707,13 +1722,39 @@ export default function CompanyDashboard() {
           {/* TAB 5: BILLING & PLANS */}
           {tab === 'pagos' && billing && (
             <div className="space-y-6">
+              {billing.company.has_free_trial && billing.company.free_trial_until && (
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <p className="text-sm font-bold text-emerald-900">
+                      ★ Tienes un Pase Libre activo en Empleos Hoy
+                    </p>
+                    <p className="text-xs text-emerald-800 mt-0.5">
+                      Tus vacantes estándar se activan automáticamente sin costo hasta el{' '}
+                      <strong>
+                        {new Date(billing.company.free_trial_until).toLocaleDateString('es-VE')}
+                      </strong>
+                      . Los anuncios destacados siguen siendo opcionales.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => switchTab('publicar')}
+                    className="shrink-0 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-4 py-2 text-xs font-bold text-white"
+                  >
+                    Publicar ahora
+                  </button>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
                   <p className="text-xs font-bold uppercase text-slate-500">Anuncio Estándar</p>
                   <p className="text-3xl font-extrabold text-[#0d3878]">
-                    {billing.settings.require_payment_per_job
-                      ? `$${billing.settings.price_standard_job} USD`
-                      : 'Gratis'}
+                    {billing.company.has_free_trial
+                      ? 'Pase Libre'
+                      : billing.settings.require_payment_per_job
+                        ? `$${billing.settings.price_standard_job} USD`
+                        : 'Gratis'}
                   </p>
                   <p className="text-xs text-slate-600">
                     Publicación completa con filtros ATS, chat con candidatos y descarga de CVs.

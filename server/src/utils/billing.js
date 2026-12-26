@@ -8,6 +8,7 @@ const DEFAULT_SETTINGS = {
   payment_instructions:
     'Pago Móvil: 0412-1548785 • Actualiza tus datos bancarios en Admin → Cobros y Planes | Binance Pay / Zelle / Efectivo en Guanare: coordina por WhatsApp.',
   billing_whatsapp: '584121548785',
+  announcement_banner: '',
 };
 
 async function getBillingSettings() {
@@ -23,6 +24,7 @@ async function getBillingSettings() {
     price_pack_5: Number(map.price_pack_5 ?? DEFAULT_SETTINGS.price_pack_5),
     payment_instructions: map.payment_instructions ?? DEFAULT_SETTINGS.payment_instructions,
     billing_whatsapp: map.billing_whatsapp ?? DEFAULT_SETTINGS.billing_whatsapp,
+    announcement_banner: map.announcement_banner ?? DEFAULT_SETTINGS.announcement_banner,
   };
 }
 
@@ -34,6 +36,7 @@ async function saveBillingSettings(updates) {
     'price_pack_5',
     'payment_instructions',
     'billing_whatsapp',
+    'announcement_banner',
   ];
 
   for (const key of allowed) {

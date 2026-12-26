@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import {
   Award,
   BadgeCheck,
+  Ban,
   Building2,
   CheckCircle2,
   CreditCard,
@@ -9,10 +10,13 @@ import {
   Download,
   Flag,
   KeyRound,
+  Megaphone,
   MessageCircle,
   Plus,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  Unlock,
   Users,
 } from 'lucide-react';
 import { apiRequest } from '../api';
@@ -41,8 +45,9 @@ export default function AdminDashboard() {
     price_standard_job: 5,
     price_featured_job: 10,
     price_pack_5: 20,
-    billing_whatsapp: '584145550000',
+    billing_whatsapp: '584121548785',
     payment_instructions: '',
+    announcement_banner: '',
   });
   const [billingSaveMsg, setBillingSaveMsg] = useState('');
 
@@ -56,7 +61,10 @@ export default function AdminDashboard() {
       const res = await apiRequest<any>('/api/admin/overview');
       setData(res);
       if (res.billing_settings) {
-        setBillingForm(res.billing_settings);
+        setBillingForm({
+          announcement_banner: '',
+          ...res.billing_settings,
+        });
       }
     } finally {
       setLoading(false);
@@ -148,6 +156,25 @@ export default function AdminDashboard() {
     setGeneratedCodeInfo(
       `Código generado para ${res.user.full_name} (${res.user.email}): ${res.code} (válido 60 min)`
     );
+    loadOverview();
+  };
+
+  const handleSetFreeTrial = async (companyId: number, days: number) => {
+    await apiRequest(`/api/admin/companies/${companyId}/free-trial`, {
+      method: 'POST',
+      body: JSON.stringify({ days }),
+    });
+    loadOverview();
+  };
+
+  const handleToggleBlockUser = async (userId: number) => {
+    await apiRequest(`/api/admin/users/${userId}/block`, { method: 'PATCH' });
+    loadOverview();
+  };
+
+  const handleDeleteJob = async (jobId: number) => {
+    if (!window.confirm('¿Eliminar permanentemente esta vacante y sus postulaciones?')) return;
+    await apiRequest(`/api/admin/jobs/${jobId}`, { method: 'DELETE' });
     loadOverview();
   };
 
@@ -396,6 +423,21 @@ export default function AdminDashboard() {
                       className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     />
                   </div>
+                  <div className="sm:col-span-2 lg:col-span-4">
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1">
+                      <Megaphone className="h-3.5 w-3.5 text-[#0052cc]" />
+                      Aviso / Banner global en portada (déjalo vacío para ocultarlo)
+                    </label>
+                    <input
+                      type="text"
+                      value={billingForm.announcement_banner}
+                      onChange={(e) =>
+                        setBillingForm({ ...billingForm, announcement_banner: e.target.value })
+                      }
+                      placeholder="Ej. Promoción de lanzamiento: publica tu vacante hoy con 50% de descuento..."
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between">
@@ -510,7 +552,11 @@ export default function AdminDashboard() {
                   Monitoreo por empresa (anuncios publicados, contratados y cobranza directa)
                 </div>
                 <div className="divide-y divide-slate-100">
-                  {(data.company_consumption || []).map((cc: any) => (
+                  {(data.company_consumption || []).map((cc: any) => {
+                    const hasActiveTrial =
+                      Boolean(cc.free_trial_until) &&
+                      new Date(cc.free_trial_until).getTime() > Date.now();
+                    return (
                     <div
                       key={cc.id}
                       className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
@@ -522,6 +568,16 @@ export default function AdminDashboard() {
                           <span className="rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-bold text-[#0d3878]">
                             {cc.job_credits} crédito(s)
                           </span>
+                          {hasActiveTrial && (
+                            <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                              Pase Libre hasta {new Date(cc.free_trial_until).toLocaleDateString('es-VE')}
+                            </span>
+                          )}
+                          {Boolean(cc.owner_blocked) && (
+                            <span className="rounded-full bg-rose-100 border border-rose-300 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                              Suspendida
+                            </span>
+                          )}
                         </div>
                         <p className="text-xs text-slate-600 mt-0.5">
                           Anuncios totales: <strong>{cc.total_jobs}</strong> (Activos:{' '}
@@ -531,7 +587,7 @@ export default function AdminDashboard() {
                         </p>
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <button
                           onClick={() => handleGrantCredit(cc.id, 1)}
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
@@ -539,6 +595,48 @@ export default function AdminDashboard() {
                         >
                           <Plus className="h-3.5 w-3.5" />1 crédito
                         </button>
+                        <button
+                          onClick={() => handleSetFreeTrial(cc.id, 7)}
+                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                          title="Dar 7 días gratis de publicación estándar"
+                        >
+                          +7d gratis
+                        </button>
+                        <button
+                          onClick={() => handleSetFreeTrial(cc.id, 30)}
+                          className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                          title="Dar 30 días gratis de publicación estándar"
+                        >
+                          +30d gratis
+                        </button>
+                        {hasActiveTrial && (
+                          <button
+                            onClick={() => handleSetFreeTrial(cc.id, 0)}
+                            className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100"
+                          >
+                            Quitar pase
+                          </button>
+                        )}
+                        {cc.user_id && (
+                          <button
+                            onClick={() => handleToggleBlockUser(cc.user_id)}
+                            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold border ${
+                              cc.owner_blocked
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : 'border-rose-200 bg-rose-50 text-rose-700'
+                            }`}
+                          >
+                            {cc.owner_blocked ? (
+                              <>
+                                <Unlock className="h-3.5 w-3.5" /> Reactivar
+                              </>
+                            ) : (
+                              <>
+                                <Ban className="h-3.5 w-3.5" /> Suspender
+                              </>
+                            )}
+                          </button>
+                        )}
                         {(cc.whatsapp || cc.owner_phone) && (
                           <a
                             href={whatsappUrl(
@@ -555,7 +653,8 @@ export default function AdminDashboard() {
                         )}
                       </div>
                     </div>
-                  ))}
+                  );
+                  })}
                 </div>
               </div>
             </div>
@@ -656,34 +755,83 @@ export default function AdminDashboard() {
           {tab === 'companies' && (
             <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
               <div className="divide-y divide-slate-100">
-                {data.companies.map((c: any) => (
+                {data.companies.map((c: any) => {
+                  const hasActiveTrial =
+                    Boolean(c.free_trial_until) &&
+                    new Date(c.free_trial_until).getTime() > Date.now();
+                  return (
                   <div
                     key={c.id}
-                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    className="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
                   >
                     <div>
-                      <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                      <div className="flex items-center gap-2 font-bold text-slate-900 text-sm flex-wrap">
                         <Building2 className="h-4 w-4 text-slate-400" />
                         {c.name}
                         {c.is_verified && <BadgeCheck className="h-4 w-4 text-[#0052cc]" />}
+                        {hasActiveTrial && (
+                          <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            Pase Libre hasta {new Date(c.free_trial_until).toLocaleDateString('es-VE')}
+                          </span>
+                        )}
+                        {Boolean(c.owner_blocked) && (
+                          <span className="rounded-full bg-rose-100 border border-rose-300 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                            Suspendida
+                          </span>
+                        )}
                       </div>
                       <p className="text-xs text-slate-500 mt-0.5">
                         RIF: {c.rif || 'No registrado'} • {c.zone} • {c.owner_email} • {c.jobs_count}{' '}
                         vacantes
                       </p>
                     </div>
-                    <button
-                      onClick={() => toggleVerifyCompany(c.id)}
-                      className={`rounded-lg px-3.5 py-2 text-xs font-bold transition ${
-                        c.is_verified
-                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                          : 'bg-[#0052cc] text-white'
-                      }`}
-                    >
-                      {c.is_verified ? '✓ Verificada (Quitar)' : 'Verificar Empresa'}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => handleSetFreeTrial(c.id, 7)}
+                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        +7d gratis
+                      </button>
+                      <button
+                        onClick={() => handleSetFreeTrial(c.id, 15)}
+                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                      >
+                        +15d gratis
+                      </button>
+                      {hasActiveTrial && (
+                        <button
+                          onClick={() => handleSetFreeTrial(c.id, 0)}
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-600"
+                        >
+                          Quitar pase
+                        </button>
+                      )}
+                      {c.user_id && (
+                        <button
+                          onClick={() => handleToggleBlockUser(c.user_id)}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold border ${
+                            c.owner_blocked
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-rose-200 bg-rose-50 text-rose-700'
+                          }`}
+                        >
+                          {c.owner_blocked ? 'Reactivar' : 'Suspender'}
+                        </button>
+                      )}
+                      <button
+                        onClick={() => toggleVerifyCompany(c.id)}
+                        className={`rounded-lg px-3.5 py-1.5 text-xs font-bold transition ${
+                          c.is_verified
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : 'bg-[#0052cc] text-white'
+                        }`}
+                      >
+                        {c.is_verified ? '✓ Verificada (Quitar)' : 'Verificar Empresa'}
+                      </button>
+                    </div>
                   </div>
-                ))}
+                );
+                })}
               </div>
             </div>
           )}
@@ -739,6 +887,14 @@ export default function AdminDashboard() {
                         Suspender
                       </button>
                     )}
+                    <button
+                      onClick={() => handleDeleteJob(j.id)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-bold text-slate-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200"
+                      title="Eliminar vacante permanentemente"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Eliminar
+                    </button>
                   </div>
                 </div>
               ))}
@@ -851,6 +1007,11 @@ export default function AdminDashboard() {
                             >
                               {u.role === 'company' ? `Empresa: ${u.company_name}` : 'Candidato'}
                             </span>
+                            {Boolean(u.is_blocked) && (
+                              <span className="rounded-full bg-rose-100 border border-rose-300 px-2 py-0.5 text-[10px] font-bold uppercase text-rose-800">
+                                Bloqueado
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-slate-500 mt-0.5">
                             {u.email} • {u.phone || 'Sin teléfono'}
@@ -864,6 +1025,24 @@ export default function AdminDashboard() {
                           >
                             <KeyRound className="h-3.5 w-3.5" />
                             Generar código
+                          </button>
+                          <button
+                            onClick={() => handleToggleBlockUser(u.id)}
+                            className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-bold ${
+                              u.is_blocked
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
+                            }`}
+                          >
+                            {u.is_blocked ? (
+                              <>
+                                <Unlock className="h-3.5 w-3.5" /> Reactivar
+                              </>
+                            ) : (
+                              <>
+                                <Ban className="h-3.5 w-3.5" /> Bloquear
+                              </>
+                            )}
                           </button>
                           {u.phone && (
                             <a

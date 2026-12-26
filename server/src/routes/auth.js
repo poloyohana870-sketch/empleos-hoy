@@ -122,6 +122,11 @@ router.post('/login', loginLimiter, async (req, res) => {
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
   }
+  if (user.is_blocked) {
+    return res.status(403).json({
+      error: 'Tu cuenta está suspendida temporalmente. Contáctanos por WhatsApp para asistencia.',
+    });
+  }
 
   const safeUser = {
     id: user.id,
@@ -141,11 +146,14 @@ router.post('/login', loginLimiter, async (req, res) => {
 
 router.get('/me', requireAuth, async (req, res) => {
   const user = await db.queryOne(
-    'SELECT id, email, role, full_name, phone, created_at FROM users WHERE id = ?',
+    'SELECT id, email, role, full_name, phone, is_blocked, created_at FROM users WHERE id = ?',
     [req.user.id]
   );
   if (!user) {
     return res.status(404).json({ error: 'Usuario no encontrado.' });
+  }
+  if (user.is_blocked) {
+    return res.status(403).json({ error: 'Cuenta suspendida.' });
   }
   const company =
     user.role === 'company'

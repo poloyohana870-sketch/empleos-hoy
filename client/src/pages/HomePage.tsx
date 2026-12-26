@@ -1,11 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
+  BadgeCheck,
   Bell,
   Briefcase,
   Building2,
+  DollarSign,
   Flame,
   MapPin,
+  Megaphone,
   Search,
   SlidersHorizontal,
   Users,
@@ -27,9 +30,12 @@ export default function HomePage() {
   const [category, setCategory] = useState(searchParams.get('category') || '');
   const [modality, setModality] = useState(searchParams.get('modality') || '');
   const [contractType, setContractType] = useState('');
+  const [experienceLevel, setExperienceLevel] = useState('');
   const [days, setDays] = useState('');
   const [salaryMin, setSalaryMin] = useState('');
   const [urgentOnly, setUrgentOnly] = useState(false);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [withSalaryOnly, setWithSalaryOnly] = useState(false);
   const [sort, setSort] = useState('recent');
 
   const [jobs, setJobs] = useState<Job[]>([]);
@@ -40,13 +46,18 @@ export default function HomePage() {
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [stats, setStats] = useState({ active_jobs: 0, companies: 0, candidates: 0 });
+  const [announcementBanner, setAnnouncementBanner] = useState('');
   const [alertSavedMsg, setAlertSavedMsg] = useState('');
 
   useEffect(() => {
-    apiRequest<{ stats: { active_jobs: number; companies: number; candidates: number } }>(
-      '/api/jobs/meta'
-    )
-      .then((d) => setStats(d.stats))
+    apiRequest<{
+      announcement_banner?: string;
+      stats: { active_jobs: number; companies: number; candidates: number };
+    }>('/api/jobs/meta')
+      .then((d) => {
+        setStats(d.stats);
+        setAnnouncementBanner(d.announcement_banner || '');
+      })
       .catch(() => {});
   }, []);
 
@@ -59,9 +70,12 @@ export default function HomePage() {
       if (category) params.set('category', category);
       if (modality) params.set('modality', modality);
       if (contractType) params.set('contract_type', contractType);
+      if (experienceLevel) params.set('experience_level', experienceLevel);
       if (days) params.set('days', days);
       if (salaryMin) params.set('salary_min', salaryMin);
       if (urgentOnly) params.set('urgent', '1');
+      if (verifiedOnly) params.set('verified', '1');
+      if (withSalaryOnly) params.set('with_salary', '1');
       params.set('sort', sort);
       params.set('page', String(page));
 
@@ -82,7 +96,22 @@ export default function HomePage() {
     } finally {
       setLoading(false);
     }
-  }, [q, zone, category, modality, contractType, days, salaryMin, urgentOnly, sort, page, user]);
+  }, [
+    q,
+    zone,
+    category,
+    modality,
+    contractType,
+    experienceLevel,
+    days,
+    salaryMin,
+    urgentOnly,
+    verifiedOnly,
+    withSalaryOnly,
+    sort,
+    page,
+    user,
+  ]);
 
   useEffect(() => {
     fetchJobs();
@@ -171,19 +200,39 @@ export default function HomePage() {
     setCategory('');
     setModality('');
     setContractType('');
+    setExperienceLevel('');
     setDays('');
     setSalaryMin('');
     setUrgentOnly(false);
+    setVerifiedOnly(false);
+    setWithSalaryOnly(false);
     setPage(1);
     setSearchParams({});
   };
 
   const hasActiveFilters = Boolean(
-    q || zone || category || modality || contractType || days || salaryMin || urgentOnly
+    q ||
+      zone ||
+      category ||
+      modality ||
+      contractType ||
+      experienceLevel ||
+      days ||
+      salaryMin ||
+      urgentOnly ||
+      verifiedOnly ||
+      withSalaryOnly
   );
 
   return (
     <div>
+      {announcementBanner && (
+        <div className="bg-[#ff5a00] text-white text-xs sm:text-sm font-semibold py-2 px-4 text-center flex items-center justify-center gap-2">
+          <Megaphone className="h-4 w-4 shrink-0" />
+          <span>{announcementBanner}</span>
+        </div>
+      )}
+
       {/* Hero Computrabajo-style Search Banner */}
       <section className="ct-gradient text-white py-8 sm:py-10 border-b border-blue-900/30">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -342,6 +391,22 @@ export default function HomePage() {
             </select>
 
             <select
+              value={experienceLevel}
+              onChange={(e) => {
+                setExperienceLevel(e.target.value);
+                setPage(1);
+              }}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-700"
+            >
+              <option value="">Experiencia</option>
+              <option value="Sin experiencia / Junior">Sin experiencia / Junior</option>
+              <option value="1-2 años">1-2 años</option>
+              <option value="2-3 años">2-3 años</option>
+              <option value="3-5 años">3-5 años</option>
+              <option value="+5 años">+5 años</option>
+            </select>
+
+            <select
               value={days}
               onChange={(e) => {
                 setDays(e.target.value);
@@ -387,6 +452,38 @@ export default function HomePage() {
               Urgentes
             </button>
 
+            <button
+              type="button"
+              onClick={() => {
+                setVerifiedOnly((v) => !v);
+                setPage(1);
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                verifiedOnly
+                  ? 'border-blue-300 bg-blue-50 text-[#0052cc]'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <BadgeCheck className="h-3.5 w-3.5" />
+              Verificadas
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setWithSalaryOnly((v) => !v);
+                setPage(1);
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                withSalaryOnly
+                  ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
+                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              <DollarSign className="h-3.5 w-3.5" />
+              Con salario
+            </button>
+
             {hasActiveFilters && (
               <button
                 type="button"
@@ -416,6 +513,9 @@ export default function HomePage() {
               >
                 <option value="recent">Más recientes</option>
                 <option value="salary">Mayor salario</option>
+                {user?.role === 'candidate' && (
+                  <option value="match">Mayor afinidad (% Match)</option>
+                )}
               </select>
             </div>
           </div>

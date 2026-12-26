@@ -147,6 +147,7 @@ async function initSchema() {
       role TEXT NOT NULL CHECK(role IN ('candidate', 'company', 'admin')),
       full_name TEXT NOT NULL,
       phone TEXT DEFAULT '',
+      is_blocked INTEGER DEFAULT 0,
       created_at ${nowDefault}
     )`,
     `CREATE TABLE IF NOT EXISTS candidate_profiles (
@@ -182,6 +183,7 @@ async function initSchema() {
       description TEXT DEFAULT '',
       logo_color TEXT DEFAULT '#0d3878',
       is_verified INTEGER DEFAULT 0,
+      free_trial_until TEXT DEFAULT '',
       created_at ${nowDefault}
     )`,
     `CREATE TABLE IF NOT EXISTS jobs (
@@ -324,6 +326,8 @@ async function initSchema() {
     ['jobs', 'payment_status', "TEXT DEFAULT 'free'"],
     ['companies', 'job_credits', 'INTEGER DEFAULT 0'],
     ['companies', 'plan_name', "TEXT DEFAULT 'Estándar'"],
+    ['companies', 'free_trial_until', "TEXT DEFAULT ''"],
+    ['users', 'is_blocked', 'INTEGER DEFAULT 0'],
     ['applications', 'hired_at', 'TEXT'],
     ['applications', 'candidate_confirmed_hire', 'INTEGER DEFAULT 0'],
   ];

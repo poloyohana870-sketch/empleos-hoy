@@ -152,6 +152,9 @@ router.post('/jobs', async (req, res) => {
 
   const settings = await getBillingSettings();
   const wantsFeatured = Boolean(is_featured);
+  const hasFreeTrial = Boolean(
+    company.free_trial_until && String(company.free_trial_until) > nowIso()
+  );
   const needsPayment = settings.require_payment_per_job || wantsFeatured;
 
   const now = nowIso();
@@ -162,7 +165,10 @@ router.post('/jobs', async (req, res) => {
   let amountUsd = 0;
 
   if (needsPayment) {
-    if (!wantsFeatured && Number(company.job_credits || 0) > 0) {
+    if (!wantsFeatured && hasFreeTrial) {
+      initialStatus = 'active';
+      paymentStatus = 'free';
+    } else if (!wantsFeatured && Number(company.job_credits || 0) > 0) {
       await db.execute('UPDATE companies SET job_credits = job_credits - 1 WHERE id = ?', [
         company.id,
       ]);
@@ -662,6 +668,10 @@ router.get('/billing', async (req, res) => {
     [company.id]
   );
 
+  const hasFreeTrial = Boolean(
+    company.free_trial_until && String(company.free_trial_until) > nowIso()
+  );
+
   res.json({
     settings,
     company: {
@@ -669,6 +679,8 @@ router.get('/billing', async (req, res) => {
       name: company.name,
       job_credits: Number(company.job_credits || 0),
       plan_name: company.plan_name || 'Estándar',
+      free_trial_until: company.free_trial_until || '',
+      has_free_trial: hasFreeTrial,
     },
     orders,
   });

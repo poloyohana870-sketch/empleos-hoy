@@ -2,6 +2,7 @@ const express = require('express');
 const { db, safeJsonParse } = require('../db');
 const { authenticateOptional, requireAuth, requireRole } = require('../middleware/auth');
 const { computeMatchScore } = require('../utils/matching');
+const { getBillingSettings } = require('../utils/billing');
 
 const router = express.Router();
 
@@ -234,9 +235,12 @@ router.get('/meta', async (_req, res) => {
      GROUP BY zone ORDER BY count DESC`
   );
 
+  const settings = await getBillingSettings();
+
   res.json({
     categories: CATEGORIES,
     zones: ZONES,
+    announcement_banner: settings.announcement_banner || '',
     stats: {
       active_jobs: totalJobs,
       companies: totalCompanies,
@@ -259,12 +263,14 @@ router.get('/', authenticateOptional, async (req, res) => {
     salary_min = '',
     company_id = '',
     urgent = '',
+    verified = '',
+    with_salary = '',
     sort = 'recent',
     page = '1',
     limit = '20',
   } = req.query;
 
-  const where = ["j.status = 'active'"];
+  const where = ["j.status = 'active'", 'COALESCE(u.is_blocked, 0) = 0'];
   const params = [];
 
   if (q && String(q).trim()) {
@@ -299,6 +305,12 @@ router.get('/', authenticateOptional, async (req, res) => {
   if (urgent === '1' || urgent === 'true') {
     where.push('j.is_urgent = 1');
   }
+  if (verified === '1' || verified === 'true') {
+    where.push('c.is_verified = 1');
+  }
+  if (with_salary === '1' || with_salary === 'true') {
+    where.push('j.show_salary = 1 AND j.salary_max > 0');
+  }
   if (salary_min && Number(salary_min) > 0) {
     where.push('(j.salary_max >= ? OR j.salary_min >= ?)');
     params.push(Number(salary_min), Number(salary_min));
@@ -324,9 +336,13 @@ router.get('/', authenticateOptional, async (req, res) => {
     `SELECT COUNT(*) as total
      FROM jobs j
      JOIN companies c ON c.id = j.company_id
+     JOIN users u ON u.id = c.user_id
      WHERE ${whereSql}`,
     params
   );
+
+  const fetchLimit = sort === 'match' ? 50 : limitNum;
+  const fetchOffset = sort === 'match' ? 0 : offset;
 
   const rows = await db.queryAll(
     `SELECT j.*,
@@ -341,10 +357,11 @@ router.get('/', authenticateOptional, async (req, res) => {
             (SELECT COUNT(*) FROM company_reviews r WHERE r.company_id = c.id) as company_reviews_count
      FROM jobs j
      JOIN companies c ON c.id = j.company_id
+     JOIN users u ON u.id = c.user_id
      WHERE ${whereSql}
      ORDER BY ${orderBy}
      LIMIT ? OFFSET ?`,
-    [...params, limitNum, offset]
+    [...params, fetchLimit, fetchOffset]
   );
 
   const userId = req.user ? req.user.id : null;
@@ -355,9 +372,13 @@ router.get('/', authenticateOptional, async (req, res) => {
     getCandidateJobLookups(userId),
   ]);
 
-  const jobs = await Promise.all(
+  let jobs = await Promise.all(
     rows.map((r) => formatJobRow(r, userId, candidateProfile, lookups))
   );
+  if (sort === 'match' && candidateProfile) {
+    jobs.sort((a, b) => (b.match?.score || 0) - (a.match?.score || 0));
+    jobs = jobs.slice(offset, offset + limitNum);
+  }
   const total = Number(totalRow.total || 0);
 
   res.json({

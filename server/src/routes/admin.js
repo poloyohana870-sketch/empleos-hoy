@@ -49,13 +49,18 @@ router.get('/overview', async (_req, res) => {
 
   const companies = (
     await db.queryAll(
-      `SELECT c.*, u.email as owner_email,
+      `SELECT c.*, u.email as owner_email, u.is_blocked as owner_blocked,
               (SELECT COUNT(*) FROM jobs j WHERE j.company_id = c.id) as jobs_count
        FROM companies c
        JOIN users u ON u.id = c.user_id
        ORDER BY c.is_verified ASC, c.created_at DESC`
     )
-  ).map((c) => ({ ...c, jobs_count: Number(c.jobs_count || 0), is_verified: Boolean(c.is_verified) }));
+  ).map((c) => ({
+    ...c,
+    jobs_count: Number(c.jobs_count || 0),
+    is_verified: Boolean(c.is_verified),
+    owner_blocked: Boolean(c.owner_blocked),
+  }));
 
   const jobs = (
     await db.queryAll(
@@ -99,8 +104,9 @@ router.get('/overview', async (_req, res) => {
 
   const company_consumption = (
     await db.queryAll(
-      `SELECT c.id, c.name, c.whatsapp, c.zone, c.is_verified, c.job_credits, c.plan_name,
-              u.email as owner_email, u.phone as owner_phone,
+      `SELECT c.id, c.user_id, c.name, c.whatsapp, c.zone, c.is_verified, c.job_credits, c.plan_name,
+              c.free_trial_until,
+              u.email as owner_email, u.phone as owner_phone, u.is_blocked as owner_blocked,
               (SELECT COUNT(*) FROM jobs j WHERE j.company_id = c.id) as total_jobs,
               (SELECT COUNT(*) FROM jobs j WHERE j.company_id = c.id AND j.status = 'active') as active_jobs,
               (SELECT COUNT(*) FROM applications a JOIN jobs j ON j.id = a.job_id WHERE j.company_id = c.id AND a.status = 'contratado') as hired_count,
@@ -113,6 +119,7 @@ router.get('/overview', async (_req, res) => {
   ).map((cc) => ({
     ...cc,
     is_verified: Boolean(cc.is_verified),
+    owner_blocked: Boolean(cc.owner_blocked),
     job_credits: Number(cc.job_credits || 0),
     total_jobs: Number(cc.total_jobs || 0),
     active_jobs: Number(cc.active_jobs || 0),
@@ -141,15 +148,17 @@ router.get('/overview', async (_req, res) => {
     [nowIso()]
   );
 
-  const users_list = await db.queryAll(
-    `SELECT u.id, u.email, u.full_name, u.phone, u.role, u.created_at,
-            c.name as company_name
-     FROM users u
-     LEFT JOIN companies c ON c.user_id = u.id
-     WHERE u.role != 'admin'
-     ORDER BY u.id DESC
-     LIMIT 200`
-  );
+  const users_list = (
+    await db.queryAll(
+      `SELECT u.id, u.email, u.full_name, u.phone, u.role, u.is_blocked, u.created_at,
+              c.name as company_name
+       FROM users u
+       LEFT JOIN companies c ON c.user_id = u.id
+       WHERE u.role != 'admin'
+       ORDER BY u.id DESC
+       LIMIT 200`
+    )
+  ).map((u) => ({ ...u, is_blocked: Boolean(u.is_blocked) }));
 
   res.json({
     stats,
@@ -240,6 +249,52 @@ router.post('/companies/:id/credits', async (req, res) => {
   const nextCredits = Math.max(0, Number(company.job_credits || 0) + Number(delta));
   await db.execute('UPDATE companies SET job_credits = ? WHERE id = ?', [nextCredits, companyId]);
   res.json({ ok: true, job_credits: nextCredits });
+});
+
+router.post('/companies/:id/free-trial', async (req, res) => {
+  const companyId = Number(req.params.id);
+  const { days = 0 } = req.body || {};
+  const company = await db.queryOne('SELECT id, free_trial_until FROM companies WHERE id = ?', [
+    companyId,
+  ]);
+  if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+
+  const numDays = Number(days);
+  let nextUntil = '';
+  let nextPlan = 'Estándar';
+  if (numDays > 0) {
+    const baseMs =
+      company.free_trial_until && company.free_trial_until > nowIso()
+        ? new Date(company.free_trial_until).getTime()
+        : Date.now();
+    nextUntil = new Date(baseMs + numDays * 86400000).toISOString();
+    nextPlan = `Pase Libre (${numDays} días)`;
+  }
+
+  await db.execute('UPDATE companies SET free_trial_until = ?, plan_name = ? WHERE id = ?', [
+    nextUntil,
+    nextPlan,
+    companyId,
+  ]);
+  res.json({ ok: true, free_trial_until: nextUntil, plan_name: nextPlan });
+});
+
+router.patch('/users/:id/block', async (req, res) => {
+  const userId = Number(req.params.id);
+  const user = await db.queryOne('SELECT id, role, is_blocked FROM users WHERE id = ?', [userId]);
+  if (!user || user.role === 'admin') {
+    return res.status(404).json({ error: 'Usuario no encontrado.' });
+  }
+  const next = user.is_blocked ? 0 : 1;
+  await db.execute('UPDATE users SET is_blocked = ? WHERE id = ?', [next, userId]);
+  res.json({ ok: true, is_blocked: Boolean(next) });
+});
+
+router.delete('/jobs/:id', async (req, res) => {
+  const jobId = Number(req.params.id);
+  const result = await db.execute('DELETE FROM jobs WHERE id = ?', [jobId]);
+  if (result.changes === 0) return res.status(404).json({ error: 'Vacante no encontrada.' });
+  res.json({ ok: true });
 });
 
 router.patch('/companies/:id/verify', async (req, res) => {
