@@ -22,10 +22,11 @@ import { Job } from '../types';
 import { CATEGORIES, ZONES } from '../utils/format';
 
 export default function HomePage() {
-  const { user, openAuthModal } = useAuth();
+  const { user, loading: authLoading, openAuthModal } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [q, setQ] = useState(searchParams.get('q') || '');
+  const [debouncedQ, setDebouncedQ] = useState(searchParams.get('q') || '');
   const [zone, setZone] = useState(searchParams.get('zone') || '');
   const [category, setCategory] = useState(searchParams.get('category') || '');
   const [modality, setModality] = useState(searchParams.get('modality') || '');
@@ -61,11 +62,20 @@ export default function HomePage() {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQ(q);
+      setPage(1);
+    }, 320);
+    return () => clearTimeout(timer);
+  }, [q]);
+
   const fetchJobs = useCallback(async () => {
+    if (authLoading) return;
     setLoading(true);
     try {
       const params = new URLSearchParams();
-      if (q.trim()) params.set('q', q.trim());
+      if (debouncedQ.trim()) params.set('q', debouncedQ.trim());
       if (zone) params.set('zone', zone);
       if (category) params.set('category', category);
       if (modality) params.set('modality', modality);
@@ -97,7 +107,8 @@ export default function HomePage() {
       setLoading(false);
     }
   }, [
-    q,
+    authLoading,
+    debouncedQ,
     zone,
     category,
     modality,
@@ -110,7 +121,7 @@ export default function HomePage() {
     withSalaryOnly,
     sort,
     page,
-    user,
+    user?.id,
   ]);
 
   useEffect(() => {
@@ -120,12 +131,12 @@ export default function HomePage() {
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setPage(1);
+    setDebouncedQ(q);
     const next = new URLSearchParams();
     if (q) next.set('q', q);
     if (zone) next.set('zone', zone);
     if (category) next.set('category', category);
     setSearchParams(next);
-    fetchJobs();
   };
 
   const handleToggleSave = async (jobId: number) => {
@@ -196,6 +207,7 @@ export default function HomePage() {
 
   const clearFilters = () => {
     setQ('');
+    setDebouncedQ('');
     setZone('');
     setCategory('');
     setModality('');
@@ -533,9 +545,14 @@ export default function HomePage() {
             {total === 1 ? 'oferta de empleo' : 'ofertas de empleo'}{' '}
             {zone ? `en ${zone}` : 'en Guanare y Portuguesa'}
           </p>
+          {loading && jobs.length > 0 && (
+            <span className="text-xs font-semibold text-[#0052cc] animate-pulse">
+              Actualizando resultados...
+            </span>
+          )}
         </div>
 
-        {loading ? (
+        {loading && jobs.length === 0 ? (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <div className="lg:col-span-5 space-y-3">
               {[1, 2, 3, 4].map((n) => (

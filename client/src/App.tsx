@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react';
 import { MessageCircle } from 'lucide-react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import AuthModal from './components/AuthModal';
@@ -5,13 +6,22 @@ import BrandLogo from './components/BrandLogo';
 import Navbar from './components/Navbar';
 import { BRAND, getOfficialWhatsappUrl } from './config/brand';
 import { AuthProvider } from './context/AuthContext';
-import AdminDashboard from './pages/AdminDashboard';
-import CandidateDashboard from './pages/CandidateDashboard';
-import CompaniesPage from './pages/CompaniesPage';
-import CompanyDashboard from './pages/CompanyDashboard';
-import CompanyDetailPage from './pages/CompanyDetailPage';
 import HomePage from './pages/HomePage';
-import SalariesPage from './pages/SalariesPage';
+
+const SalariesPage = lazy(() => import('./pages/SalariesPage'));
+const CompaniesPage = lazy(() => import('./pages/CompaniesPage'));
+const CompanyDetailPage = lazy(() => import('./pages/CompanyDetailPage'));
+const CandidateDashboard = lazy(() => import('./pages/CandidateDashboard'));
+const CompanyDashboard = lazy(() => import('./pages/CompanyDashboard'));
+const AdminDashboard = lazy(() => import('./pages/AdminDashboard'));
+
+function PageLoader() {
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-12">
+      <div className="h-32 rounded-2xl bg-slate-200/70 animate-pulse" />
+    </div>
+  );
+}
 
 export default function App() {
   return (
@@ -20,15 +30,17 @@ export default function App() {
         <div className="min-h-screen flex flex-col">
           <Navbar />
           <div className="flex-1">
-            <Routes>
-              <Route path="/" element={<HomePage />} />
-              <Route path="/salarios" element={<SalariesPage />} />
-              <Route path="/empresas" element={<CompaniesPage />} />
-              <Route path="/empresas/:id" element={<CompanyDetailPage />} />
-              <Route path="/candidato" element={<CandidateDashboard />} />
-              <Route path="/empresa" element={<CompanyDashboard />} />
-              <Route path="/admin" element={<AdminDashboard />} />
-            </Routes>
+            <Suspense fallback={<PageLoader />}>
+              <Routes>
+                <Route path="/" element={<HomePage />} />
+                <Route path="/salarios" element={<SalariesPage />} />
+                <Route path="/empresas" element={<CompaniesPage />} />
+                <Route path="/empresas/:id" element={<CompanyDetailPage />} />
+                <Route path="/candidato" element={<CandidateDashboard />} />
+                <Route path="/empresa" element={<CompanyDashboard />} />
+                <Route path="/admin" element={<AdminDashboard />} />
+              </Routes>
+            </Suspense>
           </div>
           <footer className="bg-[#0b254d] text-blue-100 py-8 mt-12 border-t border-blue-900">
             <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs">

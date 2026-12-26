@@ -218,37 +218,51 @@ router.get('/salaries', async (req, res) => {
   });
 });
 
+let metaCache = { data: null, expiresAt: 0 };
+
 router.get('/meta', async (_req, res) => {
-  const totalJobs = Number((await db.queryOne("SELECT COUNT(*) as c FROM jobs WHERE status = 'active'")).c);
-  const totalCompanies = Number((await db.queryOne('SELECT COUNT(*) as c FROM companies')).c);
-  const totalCandidates = Number((await db.queryOne("SELECT COUNT(*) as c FROM users WHERE role = 'candidate'")).c);
+  if (metaCache.data && Date.now() < metaCache.expiresAt) {
+    return res.json(metaCache.data);
+  }
 
-  const byCategory = await db.queryAll(
-    `SELECT category, COUNT(*) as count
-     FROM jobs WHERE status = 'active'
-     GROUP BY category ORDER BY count DESC`
-  );
+  const [
+    totalJobsRow,
+    totalCompaniesRow,
+    totalCandidatesRow,
+    byCategory,
+    byZone,
+    settings,
+  ] = await Promise.all([
+    db.queryOne("SELECT COUNT(*) as c FROM jobs WHERE status = 'active'"),
+    db.queryOne('SELECT COUNT(*) as c FROM companies'),
+    db.queryOne("SELECT COUNT(*) as c FROM users WHERE role = 'candidate'"),
+    db.queryAll(
+      `SELECT category, COUNT(*) as count
+       FROM jobs WHERE status = 'active'
+       GROUP BY category ORDER BY count DESC`
+    ),
+    db.queryAll(
+      `SELECT zone, COUNT(*) as count
+       FROM jobs WHERE status = 'active'
+       GROUP BY zone ORDER BY count DESC`
+    ),
+    getBillingSettings(),
+  ]);
 
-  const byZone = await db.queryAll(
-    `SELECT zone, COUNT(*) as count
-     FROM jobs WHERE status = 'active'
-     GROUP BY zone ORDER BY count DESC`
-  );
-
-  const settings = await getBillingSettings();
-
-  res.json({
+  const payload = {
     categories: CATEGORIES,
     zones: ZONES,
     announcement_banner: settings.announcement_banner || '',
     stats: {
-      active_jobs: totalJobs,
-      companies: totalCompanies,
-      candidates: totalCandidates,
+      active_jobs: Number(totalJobsRow.c),
+      companies: Number(totalCompaniesRow.c),
+      candidates: Number(totalCandidatesRow.c),
     },
     by_category: byCategory,
     by_zone: byZone,
-  });
+  };
+  metaCache = { data: payload, expiresAt: Date.now() + 20000 };
+  res.json(payload);
 });
 
 router.get('/', authenticateOptional, async (req, res) => {
@@ -332,37 +346,38 @@ router.get('/', authenticateOptional, async (req, res) => {
 
   const whereSql = where.join(' AND ');
 
-  const totalRow = await db.queryOne(
-    `SELECT COUNT(*) as total
-     FROM jobs j
-     JOIN companies c ON c.id = j.company_id
-     JOIN users u ON u.id = c.user_id
-     WHERE ${whereSql}`,
-    params
-  );
-
   const fetchLimit = sort === 'match' ? 50 : limitNum;
   const fetchOffset = sort === 'match' ? 0 : offset;
 
-  const rows = await db.queryAll(
-    `SELECT j.*,
-            c.name as company_name,
-            c.sector as company_sector,
-            c.zone as company_zone,
-            c.logo_color as company_logo_color,
-            c.is_verified as company_verified,
-            c.whatsapp as company_whatsapp,
-            (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) as applicants_count,
-            (SELECT AVG(r.rating) FROM company_reviews r WHERE r.company_id = c.id) as company_avg_rating,
-            (SELECT COUNT(*) FROM company_reviews r WHERE r.company_id = c.id) as company_reviews_count
-     FROM jobs j
-     JOIN companies c ON c.id = j.company_id
-     JOIN users u ON u.id = c.user_id
-     WHERE ${whereSql}
-     ORDER BY ${orderBy}
-     LIMIT ? OFFSET ?`,
-    [...params, fetchLimit, fetchOffset]
-  );
+  const [totalRow, rows] = await Promise.all([
+    db.queryOne(
+      `SELECT COUNT(*) as total
+       FROM jobs j
+       JOIN companies c ON c.id = j.company_id
+       JOIN users u ON u.id = c.user_id
+       WHERE ${whereSql}`,
+      params
+    ),
+    db.queryAll(
+      `SELECT j.*,
+              c.name as company_name,
+              c.sector as company_sector,
+              c.zone as company_zone,
+              c.logo_color as company_logo_color,
+              c.is_verified as company_verified,
+              c.whatsapp as company_whatsapp,
+              (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) as applicants_count,
+              (SELECT AVG(r.rating) FROM company_reviews r WHERE r.company_id = c.id) as company_avg_rating,
+              (SELECT COUNT(*) FROM company_reviews r WHERE r.company_id = c.id) as company_reviews_count
+       FROM jobs j
+       JOIN companies c ON c.id = j.company_id
+       JOIN users u ON u.id = c.user_id
+       WHERE ${whereSql}
+       ORDER BY ${orderBy}
+       LIMIT ? OFFSET ?`,
+      [...params, fetchLimit, fetchOffset]
+    ),
+  ]);
 
   const userId = req.user ? req.user.id : null;
   const [candidateProfile, lookups] = await Promise.all([

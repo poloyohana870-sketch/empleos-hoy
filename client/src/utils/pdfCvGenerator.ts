@@ -1,4 +1,3 @@
-import { jsPDF } from 'jspdf';
 import { EducationItem, ExperienceItem } from '../types';
 
 export interface PrintableCvData {
@@ -18,7 +17,8 @@ export interface PrintableCvData {
   education?: EducationItem[];
 }
 
-export function generateCandidatePdf(data: PrintableCvData) {
+export async function generateCandidatePdf(data: PrintableCvData) {
+  const { jsPDF } = await import('jspdf');
   const doc = new jsPDF({ unit: 'mm', format: 'a4' });
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 16;

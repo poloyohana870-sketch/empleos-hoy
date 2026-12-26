@@ -42,9 +42,14 @@ app.use('/api/messages', messagesRoutes);
 // Serve built frontend in production if available
 const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
 if (fs.existsSync(clientDist)) {
-  app.use(express.static(clientDist));
+  const assetsDir = path.join(clientDist, 'assets');
+  if (fs.existsSync(assetsDir)) {
+    app.use('/assets', express.static(assetsDir, { maxAge: '365d', immutable: true }));
+  }
+  app.use(express.static(clientDist, { maxAge: 0 }));
   app.get('*', (req, res) => {
     if (!req.path.startsWith('/api')) {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(clientDist, 'index.html'));
     }
   });

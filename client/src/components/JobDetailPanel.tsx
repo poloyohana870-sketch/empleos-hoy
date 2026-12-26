@@ -381,24 +381,24 @@ export default function JobDetailPanel({
 
       {/* Apply Modal */}
       {applyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-white shadow-2xl overflow-hidden">
-            <div className="ct-gradient px-6 py-4 text-white flex items-center justify-between">
-              <div>
-                <h3 className="font-display font-bold text-lg">Postularme a la vacante</h3>
-                <p className="text-xs text-blue-100 truncate max-w-sm">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 p-2 sm:p-4">
+          <div className="w-full max-w-lg max-h-[92vh] flex flex-col rounded-2xl bg-white shadow-2xl overflow-hidden">
+            <div className="ct-gradient px-5 sm:px-6 py-4 text-white flex items-center justify-between gap-2 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-display font-bold text-base sm:text-lg">Postularme a la vacante</h3>
+                <p className="text-xs text-blue-100 truncate">
                   {job.title} • {job.company.name}
                 </p>
               </div>
               <button
                 onClick={() => setApplyModalOpen(false)}
-                className="rounded-full p-1 text-white/80 hover:bg-white/15"
+                className="rounded-full p-1 text-white/80 hover:bg-white/15 shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <form onSubmit={handleSubmitApply} className="p-6 space-y-4">
+            <form onSubmit={handleSubmitApply} className="p-5 sm:p-6 space-y-4 overflow-y-auto">
               {errorMsg && (
                 <div className="rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-700 font-medium">
                   {errorMsg}
@@ -466,8 +466,8 @@ export default function JobDetailPanel({
 
       {/* Report Modal */}
       {reportModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 p-2 sm:p-4">
+          <div className="w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-white p-5 sm:p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2 text-rose-700 font-bold">
                 <AlertTriangle className="h-5 w-5" />
