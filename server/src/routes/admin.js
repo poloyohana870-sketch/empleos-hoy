@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const { db, nowIso } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { getBillingSettings, saveBillingSettings } = require('../utils/billing');
@@ -130,6 +131,26 @@ router.get('/overview', async (_req, res) => {
       .reduce((acc, o) => acc + Number(o.amount_usd || 0), 0),
   };
 
+  const password_resets = await db.queryAll(
+    `SELECT pr.id, pr.user_id, pr.code, pr.expires_at, pr.used, pr.created_at,
+            u.email, u.full_name, u.phone, u.role
+     FROM password_resets pr
+     JOIN users u ON u.id = pr.user_id
+     WHERE pr.used = 0 AND pr.expires_at >= ?
+     ORDER BY pr.id DESC`,
+    [nowIso()]
+  );
+
+  const users_list = await db.queryAll(
+    `SELECT u.id, u.email, u.full_name, u.phone, u.role, u.created_at,
+            c.name as company_name
+     FROM users u
+     LEFT JOIN companies c ON c.user_id = u.id
+     WHERE u.role != 'admin'
+     ORDER BY u.id DESC
+     LIMIT 200`
+  );
+
   res.json({
     stats,
     closures_breakdown,
@@ -141,7 +162,28 @@ router.get('/overview', async (_req, res) => {
     billing_stats,
     payment_orders,
     company_consumption,
+    password_resets,
+    users_list,
   });
+});
+
+router.post('/users/:id/reset-code', async (req, res) => {
+  const userId = Number(req.params.id);
+  const user = await db.queryOne('SELECT id, email, full_name, phone FROM users WHERE id = ?', [
+    userId,
+  ]);
+  if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
+
+  const code = String(crypto.randomInt(100000, 999999));
+  const expiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+
+  await db.execute('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0', [userId]);
+  await db.execute(
+    'INSERT INTO password_resets (user_id, code, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)',
+    [userId, code, expiresAt, nowIso()]
+  );
+
+  res.json({ ok: true, code, expires_at: expiresAt, user });
 });
 
 router.put('/billing/settings', async (req, res) => {

@@ -78,6 +78,7 @@ function createRunner(pgClient = null) {
           'company_reviews',
           'job_reports',
           'payment_orders',
+          'password_resets',
         ]);
         const hasReturning = /\breturning\b/i.test(pgSql);
         const hasDoNothing = /\bon\s+conflict\b/i.test(pgSql);
@@ -297,6 +298,14 @@ async function initSchema() {
       created_at ${nowDefault},
       approved_at TEXT
     )`,
+    `CREATE TABLE IF NOT EXISTS password_resets (
+      id ${idCol},
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used INTEGER DEFAULT 0,
+      created_at ${nowDefault}
+    )`,
   ];
 
   for (const stmt of statements) {
@@ -339,6 +348,7 @@ async function initSchema() {
     'CREATE INDEX IF NOT EXISTS idx_messages_app_id ON application_messages (application_id)',
     'CREATE INDEX IF NOT EXISTS idx_saved_jobs_cand ON saved_jobs (candidate_id, job_id)',
     'CREATE INDEX IF NOT EXISTS idx_payment_orders_company ON payment_orders (company_id, status)',
+    'CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets (user_id, used)',
   ];
   for (const idxSql of indexes) {
     if (isPostgres) {

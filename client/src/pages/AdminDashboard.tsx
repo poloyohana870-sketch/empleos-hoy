@@ -8,10 +8,12 @@ import {
   DollarSign,
   Download,
   Flag,
+  KeyRound,
   MessageCircle,
   Plus,
   ShieldCheck,
   Sparkles,
+  Users,
 } from 'lucide-react';
 import { apiRequest } from '../api';
 import { useAuth } from '../context/AuthContext';
@@ -27,8 +29,12 @@ const CLOSURE_LABELS: Record<string, string> = {
 export default function AdminDashboard() {
   const { user, openAuthModal } = useAuth();
   const [data, setData] = useState<any>(null);
-  const [tab, setTab] = useState<'billing' | 'hires' | 'companies' | 'jobs' | 'reports'>('billing');
+  const [tab, setTab] = useState<'billing' | 'hires' | 'companies' | 'jobs' | 'users' | 'reports'>(
+    'billing'
+  );
   const [loading, setLoading] = useState(true);
+  const [userSearch, setUserSearch] = useState('');
+  const [generatedCodeInfo, setGeneratedCodeInfo] = useState<string>('');
 
   const [billingForm, setBillingForm] = useState({
     require_payment_per_job: false,
@@ -130,6 +136,18 @@ export default function AdminDashboard() {
       method: 'POST',
       body: JSON.stringify({ delta }),
     });
+    loadOverview();
+  };
+
+  const handleGenerateUserCode = async (userId: number) => {
+    setGeneratedCodeInfo('');
+    const res = await apiRequest<{ code: string; user: { email: string; full_name: string } }>(
+      `/api/admin/users/${userId}/reset-code`,
+      { method: 'POST' }
+    );
+    setGeneratedCodeInfo(
+      `Código generado para ${res.user.full_name} (${res.user.email}): ${res.code} (válido 60 min)`
+    );
     loadOverview();
   };
 
@@ -247,6 +265,10 @@ export default function AdminDashboard() {
               { id: 'hires', label: `Contrataciones (${data.hires?.length || 0})` },
               { id: 'companies', label: `Empresas (${data.companies.length})` },
               { id: 'jobs', label: `Vacantes (${data.jobs.length})` },
+              {
+                id: 'users',
+                label: `Soporte y Claves (${data.password_resets?.length || 0})`,
+              },
               { id: 'reports', label: `Reportes (${data.reports.length})` },
             ].map((t) => (
               <button
@@ -720,6 +742,148 @@ export default function AdminDashboard() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {tab === 'users' && (
+            <div className="space-y-5">
+              {/* Active Password Recovery Requests */}
+              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 font-display font-bold text-sm text-slate-900 flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[#ff5a00]" />
+                  Solicitudes activas de recuperación de clave ({data.password_resets?.length || 0})
+                </div>
+                {!data.password_resets || data.password_resets.length === 0 ? (
+                  <div className="p-6 text-xs text-slate-500">
+                    No hay códigos activos pendientes. Cuando un usuario o empresa use{' '}
+                    <strong>¿Olvidaste tu contraseña?</strong> sin correo automático, su código de 6
+                    dígitos aparecerá aquí para enviárselo por WhatsApp.
+                  </div>
+                ) : (
+                  <div className="divide-y divide-slate-100">
+                    {data.password_resets.map((pr: any) => (
+                      <div
+                        key={pr.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-slate-900">
+                              {pr.full_name}
+                            </span>
+                            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-600">
+                              {pr.role === 'company' ? 'Empresa' : 'Candidato'}
+                            </span>
+                            <span className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-0.5 text-sm font-extrabold tracking-widest text-amber-800">
+                              {pr.code}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {pr.email} • {pr.phone || 'Sin teléfono'} • Solicitado{' '}
+                            {timeAgoEs(pr.created_at)}
+                          </p>
+                        </div>
+                        {pr.phone && (
+                          <a
+                            href={whatsappUrl(
+                              pr.phone,
+                              `Hola ${pr.full_name}, te escribimos de Empleos Hoy. Tu código de 6 dígitos para restablecer tu contraseña es: ${pr.code} (válido por 30 minutos).`
+                            )}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shrink-0"
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" />
+                            Enviar código por WhatsApp
+                          </a>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Directory of Registered Users */}
+              <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 font-display font-bold text-sm text-slate-900">
+                    <Users className="h-4 w-4 text-[#0052cc]" />
+                    Usuarios registrados ({data.users_list?.length || 0})
+                  </div>
+                  <input
+                    type="text"
+                    value={userSearch}
+                    onChange={(e) => setUserSearch(e.target.value)}
+                    placeholder="Buscar por nombre, correo o empresa..."
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs sm:w-72"
+                  />
+                </div>
+
+                {generatedCodeInfo && (
+                  <div className="mx-4 mt-3 rounded-xl bg-emerald-50 border border-emerald-200 px-4 py-2.5 text-xs font-bold text-emerald-800">
+                    {generatedCodeInfo}
+                  </div>
+                )}
+
+                <div className="divide-y divide-slate-100 max-h-[460px] overflow-y-auto">
+                  {(data.users_list || [])
+                    .filter((u: any) => {
+                      const term = userSearch.trim().toLowerCase();
+                      if (!term) return true;
+                      return `${u.full_name} ${u.email} ${u.company_name || ''} ${u.phone || ''}`
+                        .toLowerCase()
+                        .includes(term);
+                    })
+                    .map((u: any) => (
+                      <div
+                        key={u.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-bold text-sm text-slate-900">{u.full_name}</span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                u.role === 'company'
+                                  ? 'bg-orange-50 text-[#c2410c] border border-orange-200'
+                                  : 'bg-blue-50 text-[#0d3878] border border-blue-200'
+                              }`}
+                            >
+                              {u.role === 'company' ? `Empresa: ${u.company_name}` : 'Candidato'}
+                            </span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {u.email} • {u.phone || 'Sin teléfono'}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            onClick={() => handleGenerateUserCode(u.id)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-bold text-[#0052cc] hover:bg-blue-100"
+                          >
+                            <KeyRound className="h-3.5 w-3.5" />
+                            Generar código
+                          </button>
+                          {u.phone && (
+                            <a
+                              href={whatsappUrl(
+                                u.phone,
+                                `Hola ${u.full_name}, te escribimos del soporte de Empleos Hoy.`
+                              )}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-700"
+                            >
+                              <MessageCircle className="h-3.5 w-3.5" />
+                              WhatsApp
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                </div>
+              </div>
             </div>
           )}
 

@@ -1,10 +1,18 @@
 const express = require('express');
+const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
-const { db } = require('../db');
+const { db, nowIso } = require('../db');
 const { signToken, requireAuth } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
+const { sendPasswordResetEmail } = require('../utils/mailer');
 
 const router = express.Router();
+
+const resetLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Demasiados intentos de recuperación. Espera unos minutos.',
+});
 
 const loginLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -163,6 +171,99 @@ router.post('/change-password', requireAuth, async (req, res) => {
   const newHash = bcrypt.hashSync(String(new_password), 10);
   await db.execute('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, req.user.id]);
   return res.json({ ok: true, message: 'Contraseña actualizada correctamente.' });
+});
+
+router.post('/forgot-password', resetLimiter, async (req, res) => {
+  const { email } = req.body || {};
+  if (!email) {
+    return res.status(400).json({ error: 'Ingresa el correo de tu cuenta.' });
+  }
+
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const user = await db.queryOne('SELECT id, email, full_name FROM users WHERE email = ?', [
+    normalizedEmail,
+  ]);
+
+  if (!user) {
+    return res.json({
+      ok: true,
+      delivery: 'whatsapp_admin',
+      message:
+        'Si el correo existe en Empleos Hoy, se generó tu solicitud. Escríbenos por WhatsApp para recibir tu código de verificación.',
+    });
+  }
+
+  const code = String(crypto.randomInt(100000, 999999));
+  const expiresAt = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+
+  await db.execute('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0', [
+    user.id,
+  ]);
+  await db.execute(
+    'INSERT INTO password_resets (user_id, code, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)',
+    [user.id, code, expiresAt, nowIso()]
+  );
+
+  let sentByEmail = false;
+  try {
+    const mailRes = await sendPasswordResetEmail({
+      to: user.email,
+      fullName: user.full_name,
+      code,
+    });
+    sentByEmail = mailRes.sent;
+  } catch (mailErr) {
+    console.error('Error enviando correo de recuperación:', mailErr.message);
+  }
+
+  return res.json({
+    ok: true,
+    delivery: sentByEmail ? 'email' : 'whatsapp_admin',
+    message: sentByEmail
+      ? 'Enviamos un código de 6 dígitos a tu correo electrónico (válido por 30 minutos).'
+      : 'Código de recuperación generado. Solicítalo por nuestro WhatsApp Oficial indicando tu correo para restablecer tu clave al instante.',
+  });
+});
+
+router.post('/reset-password', resetLimiter, async (req, res) => {
+  const { email, code, new_password } = req.body || {};
+  if (!email || !code || !new_password) {
+    return res
+      .status(400)
+      .json({ error: 'Ingresa tu correo, el código de 6 dígitos y la nueva contraseña.' });
+  }
+  if (String(new_password).length < 6) {
+    return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 6 caracteres.' });
+  }
+
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const user = await db.queryOne('SELECT id FROM users WHERE email = ?', [normalizedEmail]);
+  if (!user) {
+    return res.status(400).json({ error: 'Código inválido o expirado.' });
+  }
+
+  const resetRow = await db.queryOne(
+    `SELECT id, code, expires_at
+     FROM password_resets
+     WHERE user_id = ? AND used = 0
+     ORDER BY id DESC LIMIT 1`,
+    [user.id]
+  );
+
+  if (!resetRow || resetRow.code !== String(code).trim() || resetRow.expires_at < nowIso()) {
+    return res.status(400).json({ error: 'El código es incorrecto o ya expiró.' });
+  }
+
+  const newHash = bcrypt.hashSync(String(new_password), 10);
+  await db.transaction(async (tx) => {
+    await tx.execute('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, user.id]);
+    await tx.execute('UPDATE password_resets SET used = 1 WHERE id = ?', [resetRow.id]);
+  });
+
+  return res.json({
+    ok: true,
+    message: '¡Contraseña restablecida con éxito! Ya puedes iniciar sesión.',
+  });
 });
 
 module.exports = router;
