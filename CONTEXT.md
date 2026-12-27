@@ -54,10 +54,11 @@ empleos-guanare/
 ├── render.yaml                # Blueprint de despliegue en Render (Docker)
 ├── .env.example               # Plantilla de variables de entorno (sin secretos)
 ├── client/                    # Frontend React 18 + TypeScript + Vite 6 + Tailwind CSS v4
-│   ├── index.html
+│   ├── index.html             # SEO, Open Graph, Twitter Card, favicon y manifest PWA
 │   ├── package.json
 │   ├── tsconfig.json
 │   ├── vite.config.ts         # Proxy dev /api -> http://localhost:4000
+│   ├── public/                # favicon.svg, og-image.png (1200x630), iconos PNG, manifest.webmanifest, robots.txt, sitemap.xml
 │   └── src/
 │       ├── main.tsx
 │       ├── index.css
@@ -77,12 +78,14 @@ empleos-guanare/
 │       │   └── ChatDrawer.tsx # Mensajería interna candidato <-> empresa
 │       ├── pages/
 │       │   ├── HomePage.tsx           # Carga eager (ruta /)
+│       │   ├── JobDetailPage.tsx      # Lazy (/empleos/:id — enlace compartible con OG dinámico)
 │       │   ├── SalariesPage.tsx       # Lazy (/salarios)
 │       │   ├── CompaniesPage.tsx      # Lazy (/empresas)
 │       │   ├── CompanyDetailPage.tsx  # Lazy (/empresas/:id)
 │       │   ├── CandidateDashboard.tsx # Lazy (/candidato)
 │       │   ├── CompanyDashboard.tsx   # Lazy (/empresa)
-│       │   └── AdminDashboard.tsx     # Lazy (/admin)
+│       │   ├── AdminDashboard.tsx     # Lazy (/admin)
+│       │   └── LegalPage.tsx          # Lazy (/seguridad, /privacidad, /terminos)
 │       └── utils/
 │           ├── format.ts              # Fechas, salarios, estados, CATEGORIES, ZONES
 │           └── pdfCvGenerator.ts      # Import dinámico de jspdf (code-split)
@@ -119,12 +122,14 @@ empleos-guanare/
 - **Stack:** React 18, TypeScript, Vite 6, React Router DOM 7, Tailwind CSS v4 (`@tailwindcss/vite`), `lucide-react`, `jspdf`.
 - **Rutas SPA (`App.tsx`):**
   - `/` → `HomePage` (eager, para carga inicial rápida).
+  - `/empleos/:id` → `JobDetailPage` (lazy; página compartible con vacantes similares y meta OG inyectados en servidor).
   - `/salarios` → `SalariesPage` (lazy).
   - `/empresas` → `CompaniesPage` (lazy).
   - `/empresas/:id` → `CompanyDetailPage` (lazy).
   - `/candidato` → `CandidateDashboard` (lazy; soporta `?tab=cv`, `?tab=postulaciones`, etc.).
   - `/empresa` → `CompanyDashboard` (lazy; soporta `?tab=publicar`, etc.).
   - `/admin` → `AdminDashboard` (lazy).
+  - `/seguridad`, `/privacidad`, `/terminos` → `LegalPage` (lazy; aviso anti-estafa, privacidad y términos).
 - **Optimización de bundle:**
   - Páginas secundarias cargadas con `React.lazy` + `Suspense`.
   - `jspdf` se carga con `import('jspdf')` dinámico dentro de `generateCandidatePdf()` para no inflar el bundle principal.
@@ -151,6 +156,7 @@ empleos-guanare/
   - `/assets` → `maxAge: '365d', immutable: true` (los assets de Vite llevan hash).
   - Resto de `client/dist` → `maxAge: 0`.
   - Fallback SPA (`*` que no empiece por `/api`) → `index.html` con `Cache-Control: no-cache` para que nuevos despliegues siempre se reflejen de inmediato.
+  - `GET /empleos/:id` (antes del fallback `*`): inyecta `<title>`, `description`, `og:*` y `twitter:*` escapados con el título, empresa, zona y salario de la vacante activa (para vistas previas ricas en WhatsApp/redes); si no existe o falla, sirve `index.html` estándar.
 - **Secuencia de arranque:** `initSchema()` → `seedIfEmpty()` → `app.listen(PORT)`.
 
 ### Resumen de endpoints API
@@ -296,3 +302,10 @@ Orden de prioridad de `getEmailDriver()`:
   - `server/src/db.js`, `server/src/middleware/auth.js`, `server/src/routes/auth.js`, `client/src/components/Navbar.tsx`: columna `users.token_version` (migración idempotente, compatibilidad retroactiva con tokens sin `tv` tratados como `0`). Al cambiar o restablecer contraseña se revocan al instante todos los JWT anteriores (`change-password` devuelve un `token` fresco que `Navbar.tsx` actualiza con `setToken`).
   - `server/src/routes/auth.js`: respuesta idéntica en `POST /api/auth/forgot-password` (tanto `message` como `delivery`) exista o no el correo, eliminando enumeración de usuarios.
   - `server/src/routes/company.js`: rate limiter en `GET /api/company/talents` (40 consultas / 5 min por IP) para dificultar scraping.
+- **2026-12-26 (Deploy `02a3ab8`):** Verificado en producción (`https://empleos-hoy.onrender.com/api/health` en verde: `postgresql`, `cloudflare-r2`, `gmail-script`), cabeceras de seguridad activas (`nosniff`, `DENY`, `HSTS`, `Referrer-Policy`, `Permissions-Policy`, sin `X-Powered-By`), `/api/companies` sin campos internos y `/api/jobs` operando (`total=14`). Usuario confirmó rotación de contraseña de la cuenta admin en producción.
+- **2026-12-26 (SEO, OG, `/empleos/:id` y legales):**
+  - `client/public/`: `favicon.svg`, `og-image.png` (`1200×630`), `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `manifest.webmanifest`, `robots.txt` y `sitemap.xml`.
+  - `client/index.html`: SEO (`meta description`), `theme-color`, `manifest`, iconos, Open Graph y Twitter Card.
+  - `client/src/pages/JobDetailPage.tsx` + `server/src/index.js`: ruta directa compartible `/empleos/:id` con vacantes similares e inyección server-side de meta tags OG dinámicos por vacante activa (con escape HTML).
+  - `client/src/components/JobDetailPanel.tsx`: compartir por WhatsApp ahora incluye el enlace directo `/empleos/:id`, botón **Enlace** (copiar URL), link **Abrir página de la oferta** y aviso breve de seguridad anti-estafa.
+  - `client/src/pages/LegalPage.tsx` + `client/src/App.tsx`: páginas `/seguridad`, `/privacidad` y `/terminos`, más enlaces y aviso anti-estafa en el footer.

@@ -1,0 +1,27 @@
+{
+  "name": "Empleos Hoy — Guanare y Portuguesa",
+  "short_name": "Empleos Hoy",
+  "description": "Bolsa de empleo 100% gratis para candidatos en Guanare y el estado Portuguesa.",
+  "lang": "es-VE",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#0d3878",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}

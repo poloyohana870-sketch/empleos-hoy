@@ -54,18 +54,116 @@ app.use('/api/companies', companiesRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/messages', messagesRoutes);
 
+function escapeHtmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function formatMetaSalary(job) {
+  if (!job.show_salary || (!job.salary_min && !job.salary_max)) return '';
+  const sym = job.salary_currency === 'USD' ? '$' : 'Bs.';
+  if (job.salary_min && job.salary_max && job.salary_min !== job.salary_max) {
+    return `${sym}${job.salary_min}-${sym}${job.salary_max} ${job.salary_currency}`;
+  }
+  return `${sym}${job.salary_max || job.salary_min} ${job.salary_currency}`;
+}
+
 // Serve built frontend in production if available
 const clientDist = path.join(__dirname, '..', '..', 'client', 'dist');
 if (fs.existsSync(clientDist)) {
+  const indexHtmlPath = path.join(clientDist, 'index.html');
+  const indexHtmlTemplate = fs.existsSync(indexHtmlPath)
+    ? fs.readFileSync(indexHtmlPath, 'utf8')
+    : '';
   const assetsDir = path.join(clientDist, 'assets');
   if (fs.existsSync(assetsDir)) {
     app.use('/assets', express.static(assetsDir, { maxAge: '365d', immutable: true }));
   }
   app.use(express.static(clientDist, { maxAge: 0 }));
+
+  // Server-side Open Graph meta injection for shareable job links (WhatsApp / Facebook / X)
+  app.get('/empleos/:id', async (req, res) => {
+    res.setHeader('Cache-Control', 'no-cache');
+    const jobId = Number(req.params.id);
+    if (!jobId || !indexHtmlTemplate) {
+      return res.sendFile(indexHtmlPath);
+    }
+    try {
+      const job = await db.queryOne(
+        `SELECT j.id, j.title, j.zone, j.modality, j.contract_type,
+                j.salary_min, j.salary_max, j.salary_currency, j.show_salary,
+                c.name as company_name
+         FROM jobs j
+         JOIN companies c ON c.id = j.company_id
+         JOIN users u ON u.id = c.user_id
+         WHERE j.id = ? AND j.status = 'active' AND COALESCE(u.is_blocked, 0) = 0`,
+        [jobId]
+      );
+      if (!job) {
+        return res.sendFile(indexHtmlPath);
+      }
+      const salaryText = formatMetaSalary(job);
+      const title = `${job.title} — ${job.company_name} | Empleos Hoy`;
+      const descParts = [job.company_name, job.zone, job.modality, job.contract_type];
+      if (salaryText) descParts.push(salaryText);
+      const description = `${descParts.join(' • ')}. Postúlate gratis en Empleos Hoy.`;
+      const origin = `${req.protocol}://${req.get('host')}`;
+      const pageUrl = `${origin}/empleos/${job.id}`;
+
+      const safeTitle = escapeHtmlAttr(title);
+      const safeDesc = escapeHtmlAttr(description);
+      const safeUrl = escapeHtmlAttr(pageUrl);
+      const safeOgImage = escapeHtmlAttr(`${origin}/og-image.png`);
+
+      const html = indexHtmlTemplate
+        .replace(/<title>[\s\S]*?<\/title>/i, `<title>${safeTitle}</title>`)
+        .replace(
+          /<meta\s+name="description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="description" content="${safeDesc}" />`
+        )
+        .replace(
+          /<meta\s+property="og:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:title" content="${safeTitle}" />`
+        )
+        .replace(
+          /<meta\s+property="og:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:description" content="${safeDesc}" />`
+        )
+        .replace(
+          /<meta\s+property="og:url"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:url" content="${safeUrl}" />`
+        )
+        .replace(
+          /<meta\s+property="og:image"\s+content="[^"]*"\s*\/?>/i,
+          `<meta property="og:image" content="${safeOgImage}" />`
+        )
+        .replace(
+          /<meta\s+name="twitter:title"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:title" content="${safeTitle}" />`
+        )
+        .replace(
+          /<meta\s+name="twitter:description"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:description" content="${safeDesc}" />`
+        )
+        .replace(
+          /<meta\s+name="twitter:image"\s+content="[^"]*"\s*\/?>/i,
+          `<meta name="twitter:image" content="${safeOgImage}" />`
+        );
+
+      return res.type('html').send(html);
+    } catch {
+      return res.sendFile(indexHtmlPath);
+    }
+  });
+
   app.get('*', (req, res) => {
     if (!req.path.startsWith('/api')) {
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(path.join(clientDist, 'index.html'));
+      res.sendFile(indexHtmlPath);
     }
   });
 }

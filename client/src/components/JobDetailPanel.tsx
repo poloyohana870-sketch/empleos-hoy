@@ -8,11 +8,14 @@ import {
   Building2,
   CheckCircle2,
   Clock,
+  Copy,
   DollarSign,
+  ExternalLink,
   Flag,
   MapPin,
   MessageCircle,
   Send,
+  ShieldCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -49,6 +52,7 @@ export default function JobDetailPanel({
   const [errorMsg, setErrorMsg] = useState('');
   const [reportReason, setReportReason] = useState('Oferta sospechosa o estafa');
   const [reportDetails, setReportDetails] = useState('');
+  const [copiedLink, setCopiedLink] = useState(false);
 
   if (!job) {
     return (
@@ -120,9 +124,24 @@ export default function JobDetailPanel({
     }
   };
 
+  const directJobUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/empleos/${job.id}`
+      : `https://empleos-hoy.onrender.com/empleos/${job.id}`;
+
   const shareText = encodeURIComponent(
-    `Mira esta vacante en Empleos Hoy (Guanare): ${job.title} en ${job.company.name} (${job.zone})`
+    `Mira esta vacante en Empleos Hoy (Guanare): ${job.title} en ${job.company.name} (${job.zone})\n${directJobUrl}`
   );
+
+  const handleCopyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(directJobUrl);
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    } catch {
+      // ignore clipboard restrictions
+    }
+  };
 
   const appStatusMeta = job.application_status
     ? APPLICATION_STATUS_META[job.application_status]
@@ -289,12 +308,22 @@ export default function JobDetailPanel({
           <a
             href={`https://wa.me/?text=${shareText}`}
             target="_blank"
-            rel="noreferrer"
+            rel="noopener noreferrer"
             className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-3 text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition"
           >
             <MessageCircle className="h-4 w-4" />
             Compartir
           </a>
+
+          <button
+            type="button"
+            onClick={handleCopyLink}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
+            title="Copiar enlace directo de esta vacante"
+          >
+            <Copy className="h-4 w-4" />
+            {copiedLink ? '¡Copiado!' : 'Enlace'}
+          </button>
         </div>
 
         {feedbackMsg && (
@@ -364,10 +393,30 @@ export default function JobDetailPanel({
           </section>
         )}
 
-        <div className="pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-          <Link to={`/empresas/${job.company.id}`} className="font-semibold text-[#0052cc] hover:underline">
-            Ver perfil y reseñas de {job.company.name} →
-          </Link>
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 flex items-center gap-2 text-xs text-emerald-900">
+          <ShieldCheck className="h-4 w-4 text-emerald-600 shrink-0" />
+          <span>
+            <strong>Aviso de seguridad:</strong> nunca pagues dinero por postularte, entrevistas o
+            exámenes.{' '}
+            <Link to="/seguridad" className="font-bold underline hover:text-emerald-700">
+              Ver guía anti-estafa
+            </Link>
+          </span>
+        </div>
+
+        <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+          <div className="flex flex-wrap items-center gap-4">
+            <Link to={`/empresas/${job.company.id}`} className="font-semibold text-[#0052cc] hover:underline">
+              Ver perfil y reseñas de {job.company.name} →
+            </Link>
+            <Link
+              to={`/empleos/${job.id}`}
+              className="inline-flex items-center gap-1 font-semibold text-slate-500 hover:text-[#0052cc] transition"
+            >
+              <ExternalLink className="h-3.5 w-3.5" />
+              Abrir página de la oferta
+            </Link>
+          </div>
           <button
             type="button"
             onClick={() => setReportModalOpen(true)}

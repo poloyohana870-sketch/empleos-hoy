@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /candidato
+Disallow: /empresa
+Disallow: /api/
+
+Sitemap: https://empleos-hoy.onrender.com/sitemap.xml
