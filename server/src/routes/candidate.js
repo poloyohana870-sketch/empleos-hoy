@@ -122,6 +122,13 @@ router.post('/cv', (req, res) => {
     if (!req.file) {
       return res.status(400).json({ error: 'Selecciona un archivo PDF.' });
     }
+    if (
+      !req.file.buffer ||
+      req.file.buffer.length < 5 ||
+      req.file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-'
+    ) {
+      return res.status(400).json({ error: 'El archivo no es un PDF válido.' });
+    }
 
     try {
       const current = await db.queryOne(

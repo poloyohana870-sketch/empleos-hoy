@@ -148,6 +148,7 @@ async function initSchema() {
       full_name TEXT NOT NULL,
       phone TEXT DEFAULT '',
       is_blocked INTEGER DEFAULT 0,
+      token_version INTEGER DEFAULT 0,
       created_at ${nowDefault}
     )`,
     `CREATE TABLE IF NOT EXISTS candidate_profiles (
@@ -306,6 +307,7 @@ async function initSchema() {
       code TEXT NOT NULL,
       expires_at TEXT NOT NULL,
       used INTEGER DEFAULT 0,
+      failed_attempts INTEGER DEFAULT 0,
       created_at ${nowDefault}
     )`,
   ];
@@ -328,8 +330,10 @@ async function initSchema() {
     ['companies', 'plan_name', "TEXT DEFAULT 'Estándar'"],
     ['companies', 'free_trial_until', "TEXT DEFAULT ''"],
     ['users', 'is_blocked', 'INTEGER DEFAULT 0'],
+    ['users', 'token_version', 'INTEGER DEFAULT 0'],
     ['applications', 'hired_at', 'TEXT'],
     ['applications', 'candidate_confirmed_hire', 'INTEGER DEFAULT 0'],
+    ['password_resets', 'failed_attempts', 'INTEGER DEFAULT 0'],
   ];
 
   for (const [table, col, def] of migrations) {

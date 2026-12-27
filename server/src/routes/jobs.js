@@ -1,10 +1,17 @@
 const express = require('express');
 const { db, safeJsonParse } = require('../db');
 const { authenticateOptional, requireAuth, requireRole } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 const { computeMatchScore } = require('../utils/matching');
 const { getBillingSettings } = require('../utils/billing');
 
 const router = express.Router();
+
+const reportLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Has enviado demasiados reportes recientes. Espera unos minutos.',
+});
 
 const CATEGORIES = [
   'Comercio y Ventas',
@@ -529,7 +536,7 @@ router.post('/:id/save', requireAuth, requireRole('candidate'), async (req, res)
   return res.json({ saved: true });
 });
 
-router.post('/:id/report', authenticateOptional, async (req, res) => {
+router.post('/:id/report', reportLimiter, authenticateOptional, async (req, res) => {
   const jobId = Number(req.params.id);
   const { reason, details = '' } = req.body || {};
   if (!reason) {

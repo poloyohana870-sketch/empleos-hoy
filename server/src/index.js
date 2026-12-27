@@ -16,8 +16,21 @@ const adminRoutes = require('./routes/admin');
 const messagesRoutes = require('./routes/messages');
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
 const PORT = process.env.PORT || 4000;
+
+// Security headers (kept compatible with Vite assets, Google Fonts and inline Tailwind styles)
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  if (process.env.NODE_ENV === 'production') {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
 
 const corsOrigin = process.env.CORS_ORIGIN || '*';
 app.use(cors({ origin: corsOrigin === '*' ? true : corsOrigin.split(',') }));
@@ -56,6 +69,14 @@ if (fs.existsSync(clientDist)) {
     }
   });
 }
+
+app.use((err, _req, res, _next) => {
+  if (err && err.type === 'entity.parse.failed') {
+    return res.status(400).json({ error: 'Formato JSON inválido.' });
+  }
+  console.error('Error no controlado:', err?.message || err);
+  return res.status(err?.status || 500).json({ error: 'Error interno del servidor.' });
+});
 
 async function start() {
   await initSchema();

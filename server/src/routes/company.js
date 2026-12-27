@@ -2,11 +2,31 @@ const express = require('express');
 const path = require('path');
 const { db, safeJsonParse, nowIso } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 const { computeMatchScore } = require('../utils/matching');
 const { readCvFile } = require('../utils/storage');
 const { getBillingSettings } = require('../utils/billing');
 
 const router = express.Router();
+
+const talentsLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 40,
+  message: 'Demasiadas consultas al buscador de talentos. Espera un momento.',
+});
+
+function sanitizeWebsite(raw) {
+  const val = String(raw || '').trim();
+  if (!val) return '';
+  if (/^https?:\/\//i.test(val)) return val;
+  if (/^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(\/.*)?$/.test(val)) return `https://${val}`;
+  return '';
+}
+
+function sanitizeHexColor(raw, fallback = '#0d3878') {
+  const val = String(raw || '').trim();
+  return /^#[0-9a-fA-F]{3,8}$/.test(val) ? val : fallback;
+}
 
 router.get('/cvs/:filename', requireAuth, async (req, res) => {
   const filename = path.basename(req.params.filename);
@@ -18,7 +38,31 @@ router.get('/cvs/:filename', requireAuth, async (req, res) => {
     if (!profile || profile.cv_filename !== filename) {
       return res.status(403).json({ error: 'No autorizado.' });
     }
-  } else if (!['company', 'admin'].includes(req.user.role)) {
+  } else if (req.user.role === 'company') {
+    const company = await getMyCompany(req.user.id);
+    if (!company) {
+      return res.status(403).json({ error: 'No autorizado.' });
+    }
+    const ownerProfile = await db.queryOne(
+      'SELECT user_id, profile_visibility FROM candidate_profiles WHERE cv_filename = ?',
+      [filename]
+    );
+    if (!ownerProfile) {
+      return res.status(404).json({ error: 'Archivo CV no encontrado.' });
+    }
+    if (!ownerProfile.profile_visibility) {
+      const hasApplied = await db.queryOne(
+        `SELECT a.id FROM applications a
+         JOIN jobs j ON j.id = a.job_id
+         WHERE a.candidate_id = ? AND j.company_id = ?
+         LIMIT 1`,
+        [ownerProfile.user_id, company.id]
+      );
+      if (!hasApplied) {
+        return res.status(403).json({ error: 'Este candidato mantiene su hoja de vida privada.' });
+      }
+    }
+  } else if (req.user.role !== 'admin') {
     return res.status(403).json({ error: 'No autorizado.' });
   }
 
@@ -26,7 +70,10 @@ router.get('/cvs/:filename', requireAuth, async (req, res) => {
   if (!file) {
     return res.status(404).json({ error: 'Archivo CV no encontrado.' });
   }
-  res.setHeader('Content-Type', file.mimeType || 'application/pdf');
+  const safeDownloadName = filename.replace(/[^\w.-]/g, '_');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `inline; filename="${safeDownloadName}"`);
   return res.send(file.buffer);
 });
 
@@ -74,10 +121,10 @@ router.put('/profile', async (req, res) => {
       String(size),
       String(zone),
       String(address),
-      String(website),
+      sanitizeWebsite(website),
       String(whatsapp),
       String(description),
-      String(logo_color),
+      sanitizeHexColor(logo_color, company.logo_color),
       company.id,
     ]
   );
@@ -292,7 +339,7 @@ router.put('/jobs/:id', async (req, res) => {
         ? Math.max(1, Number(body.vacancies_count) || 1)
         : job.vacancies_count,
       body.is_urgent !== undefined ? (body.is_urgent ? 1 : 0) : job.is_urgent,
-      body.is_featured !== undefined ? (body.is_featured ? 1 : 0) : job.is_featured,
+      job.is_featured, // Only billing approval or admin can grant featured status
       body.description !== undefined ? String(body.description).trim() : job.description,
       body.requirements !== undefined ? JSON.stringify(body.requirements) : job.requirements,
       body.benefits !== undefined ? JSON.stringify(body.benefits) : job.benefits,
@@ -601,7 +648,7 @@ router.post('/applications/bulk', async (req, res) => {
   res.json({ ok: true, updated });
 });
 
-router.get('/talents', async (req, res) => {
+router.get('/talents', talentsLimiter, async (req, res) => {
   const { q = '', zone = '', min_exp = '', max_salary = '', availability = '', has_cv = '' } = req.query;
   const where = ["u.role = 'candidate'", 'cp.profile_visibility = 1'];
   const params = [];

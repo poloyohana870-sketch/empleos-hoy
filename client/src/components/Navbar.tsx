@@ -11,7 +11,7 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { apiRequest } from '../api';
+import { apiRequest, setToken } from '../api';
 import { useAuth } from '../context/AuthContext';
 import BrandLogo from './BrandLogo';
 
@@ -59,13 +59,14 @@ export default function Navbar() {
     setPwSuccess('');
     setPwSaving(true);
     try {
-      const res = await apiRequest<{ message: string }>('/api/auth/change-password', {
+      const res = await apiRequest<{ message: string; token?: string }>('/api/auth/change-password', {
         method: 'POST',
         body: JSON.stringify({
           current_password: currentPassword,
           new_password: newPassword,
         }),
       });
+      if (res.token) setToken(res.token);
       setPwSuccess(res.message || 'Contraseña actualizada.');
       setCurrentPassword('');
       setNewPassword('');

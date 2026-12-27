@@ -1,0 +1,298 @@
+# CONTEXT.md — Empleos Hoy (`empleos-guanare`)
+
+> **Propósito de este archivo:** Fuente única de verdad sobre la arquitectura, contratos, invariantes y estado en producción de **Empleos Hoy**.
+>
+> **Regla obligatoria para cualquier persona o asistente de IA antes y después de modificar el proyecto:**
+> 1. **LEER** este archivo completo antes de proponer o aplicar cualquier cambio.
+> 2. **NO ROMPER** ninguna funcionalidad existente ni los invariantes listados en la sección 9.
+> 3. **NO CAMBIAR** nombres de claves, tablas, rutas API, drivers activos ni variables de entorno sin compatibilidad retroactiva y validación previa.
+> 4. **VERIFICAR** localmente (compilación frontend + arranque/pruebas del área tocada) y probar en `/api/health` tras desplegar.
+> 5. **ACTUALIZAR** este archivo (y el **Historial de cambios**) cada vez que se implemente una mejora, corrección o cambio de configuración.
+> 6. **NO GUARDAR SECRETOS** aquí (ni `JWT_SECRET`, `DATABASE_URL`, llaves R2, `GMAIL_WEBHOOK_SECRET` ni URLs privadas completas).
+
+---
+
+## 1. Resumen y Estado Actual en Producción
+
+- **Marca:** Empleos Hoy (`empleos-guanare` como nombre de carpeta/repo).
+- **Objetivo:** Bolsa de empleo estilo Computrabajo para **Guanare y el estado Portuguesa** (Venezuela).
+- **URL pública:** `https://empleos-hoy.onrender.com`
+- **Healthcheck:** `GET https://empleos-hoy.onrender.com/api/health`
+- **Último estado verificado en producción (2026-12-26):**
+  ```json
+  {
+    "status": "ok",
+    "service": "Empleos Hoy API",
+    "database": "postgresql",
+    "storage": "cloudflare-r2",
+    "email": "gmail-script"
+  }
+  ```
+
+### Infraestructura gratuita activa
+
+| Capa | Servicio | Rol | Estado |
+|---|---|---|---|
+| **Web + API** | Render (`Docker`, plan Free) | Sirve frontend compilado (`client/dist`) y API Express en el puerto `4000` | Activo |
+| **Base de datos** | Neon (`PostgreSQL`, plan Free) | Persistencia principal vía `DATABASE_URL` | Activo |
+| **Almacenamiento CVs** | Cloudflare R2 (plan Free) | Guarda PDFs en `cvs/<filename>` (fuera de PostgreSQL) | Activo |
+| **Correo transaccional** | Google Apps Script Web App (`gmail-script`) | Envía códigos de recuperación de contraseña por HTTPS desde Gmail (evita bloqueo SMTP de Render Free y SMS de Brevo en VE) | Activo y probado en Recibidos |
+| **Keep-alive (externo)** | UptimeRobot | Mantiene despierto el servicio en Render | Configurado |
+
+---
+
+## 2. Estructura del Repositorio
+
+```text
+empleos-guanare/
+├── AGENTS.md                  # Reglas siempre activas: leer/actualizar CONTEXT.md y proteger invariantes
+├── CONTEXT.md                 # Este documento (arquitectura + reglas + historial)
+├── README.md                  # Guía de instalación local y despliegue gratuito
+├── package.json               # Scripts raíz (install:all, build, start) — Node >= 22
+├── Dockerfile                 # Multi-stage node:24-alpine (build client + prod server)
+├── docker-compose.yml         # Despliegue local con volumen empleos_storage
+├── render.yaml                # Blueprint de despliegue en Render (Docker)
+├── .env.example               # Plantilla de variables de entorno (sin secretos)
+├── client/                    # Frontend React 18 + TypeScript + Vite 6 + Tailwind CSS v4
+│   ├── index.html
+│   ├── package.json
+│   ├── tsconfig.json
+│   ├── vite.config.ts         # Proxy dev /api -> http://localhost:4000
+│   └── src/
+│       ├── main.tsx
+│       ├── index.css
+│       ├── App.tsx            # Router + lazy loading de páginas secundarias + Footer
+│       ├── api.ts             # Wrapper fetch + JWT en localStorage (eg_auth_token)
+│       ├── types.ts           # Tipos TS compartidos (User, Company, Job, etc.)
+│       ├── config/
+│       │   └── brand.ts       # Marca, colores, WhatsApp oficial (VITE_OFFICIAL_WHATSAPP)
+│       ├── context/
+│       │   └── AuthContext.tsx # Estado de sesión, modal Auth y /api/auth/me
+│       ├── components/
+│       │   ├── Navbar.tsx     # Navegación, menú de cuenta, cambio de clave y polling de mensajes (15s)
+│       │   ├── BrandLogo.tsx
+│       │   ├── AuthModal.tsx  # Login, registro y recuperación de contraseña
+│       │   ├── JobCard.tsx
+│       │   ├── JobDetailPanel.tsx
+│       │   └── ChatDrawer.tsx # Mensajería interna candidato <-> empresa
+│       ├── pages/
+│       │   ├── HomePage.tsx           # Carga eager (ruta /)
+│       │   ├── SalariesPage.tsx       # Lazy (/salarios)
+│       │   ├── CompaniesPage.tsx      # Lazy (/empresas)
+│       │   ├── CompanyDetailPage.tsx  # Lazy (/empresas/:id)
+│       │   ├── CandidateDashboard.tsx # Lazy (/candidato)
+│       │   ├── CompanyDashboard.tsx   # Lazy (/empresa)
+│       │   └── AdminDashboard.tsx     # Lazy (/admin)
+│       └── utils/
+│           ├── format.ts              # Fechas, salarios, estados, CATEGORIES, ZONES
+│           └── pdfCvGenerator.ts      # Import dinámico de jspdf (code-split)
+└── server/                    # Backend Express 4 (CommonJS)
+    ├── package.json
+    └── src/
+        ├── index.js           # Arranque Express, CORS, rutas /api/*, estáticos + SPA fallback
+        ├── db.js              # Adaptador dual SQLite/PostgreSQL, esquema, migraciones e índices
+        ├── seed.js            # Datos demo iniciales + migración de correos legacy + settings base
+        ├── middleware/
+        │   ├── auth.js        # JWT (7d), authenticateOptional, requireAuth, requireRole
+        │   └── rateLimit.js   # Sliding window en memoria por IP (sin deps externas)
+        ├── routes/
+        │   ├── auth.js        # /api/auth/*
+        │   ├── jobs.js        # /api/jobs/*
+        │   ├── candidate.js   # /api/candidate/*
+        │   ├── company.js     # /api/company/* (incluye /cvs/:filename)
+        │   ├── companies.js   # /api/companies/*
+        │   ├── admin.js       # /api/admin/*
+        │   └── messages.js    # /api/messages/*
+        └── utils/
+            ├── storage.js     # Driver CVs: Cloudflare R2 -> DB cv_files -> disco local
+            ├── mailer.js      # Driver correo: gmail-script -> brevo -> resend -> smtp -> manual-whatsapp
+            ├── billing.js     # Configuración de cobros, planes y créditos (platform_settings)
+            └── matching.js    # Cálculo de % compatibilidad candidato-vacante (35–99%)
+```
+
+> Nota: Fuera de `empleos-guanare/`, la carpeta padre del workspace (`joyful-bohr/`) contiene un directorio separado `backend/` (Python `requirements.txt` / `app`). No forma parte de la aplicación **Empleos Hoy**.
+
+---
+
+## 3. Arquitectura de Frontend (`client/`)
+
+- **Stack:** React 18, TypeScript, Vite 6, React Router DOM 7, Tailwind CSS v4 (`@tailwindcss/vite`), `lucide-react`, `jspdf`.
+- **Rutas SPA (`App.tsx`):**
+  - `/` → `HomePage` (eager, para carga inicial rápida).
+  - `/salarios` → `SalariesPage` (lazy).
+  - `/empresas` → `CompaniesPage` (lazy).
+  - `/empresas/:id` → `CompanyDetailPage` (lazy).
+  - `/candidato` → `CandidateDashboard` (lazy; soporta `?tab=cv`, `?tab=postulaciones`, etc.).
+  - `/empresa` → `CompanyDashboard` (lazy; soporta `?tab=publicar`, etc.).
+  - `/admin` → `AdminDashboard` (lazy).
+- **Optimización de bundle:**
+  - Páginas secundarias cargadas con `React.lazy` + `Suspense`.
+  - `jspdf` se carga con `import('jspdf')` dinámico dentro de `generateCandidatePdf()` para no inflar el bundle principal.
+- **Autenticación en cliente (`api.ts` + `AuthContext.tsx`):**
+  - Token JWT guardado en `localStorage` bajo la clave **`eg_auth_token`**.
+  - `apiRequest()` añade automáticamente `Authorization: Bearer <token>` y `Content-Type: application/json` (excepto si el cuerpo es `FormData`).
+  - Al cargar la app se llama a `GET /api/auth/me`; si falla, limpia el token y cierra sesión.
+- **Mensajes no leídos (`Navbar.tsx`):**
+  - Para roles `candidate` y `company` (no `admin`), consulta `GET /api/messages/unread/count` al cambiar ruta y cada **15 segundos**.
+- **Configuración de marca (`config/brand.ts`):**
+  - Lee `import.meta.env.VITE_OFFICIAL_WHATSAPP` (respaldo `584121548785`).
+  - Colores: primario `#0d3878`, acento `#ff5a00`.
+
+---
+
+## 4. Arquitectura de Backend (`server/`)
+
+- **Stack:** Node.js (`>= 22`, Docker usa `node:24-alpine`), Express 4 (CommonJS), `cors`, `bcryptjs`, `jsonwebtoken`, `multer` (en memoria, límite 5 MB solo PDF), `pg`, `@aws-sdk/client-s3`, `nodemailer`.
+- **Proxy y CORS (`index.js`):**
+  - `app.set('trust proxy', 1)` para que `rateLimit.js` lea la IP real detrás de Render.
+  - `express.json({ limit: '2mb' })`.
+  - `CORS_ORIGIN`: `*` (por defecto `origin: true`) o lista separada por comas.
+- **Servicio de archivos estáticos (producción):**
+  - `/assets` → `maxAge: '365d', immutable: true` (los assets de Vite llevan hash).
+  - Resto de `client/dist` → `maxAge: 0`.
+  - Fallback SPA (`*` que no empiece por `/api`) → `index.html` con `Cache-Control: no-cache` para que nuevos despliegues siempre se reflejen de inmediato.
+- **Secuencia de arranque:** `initSchema()` → `seedIfEmpty()` → `app.listen(PORT)`.
+
+### Resumen de endpoints API
+
+| Prefijo | Acceso | Responsabilidad principal |
+|---|---|---|
+| `GET /api/health` | Público | Estado de servicio, `database`, `storage` y `email` driver |
+| `/api/auth` | Mixto | `POST /register` (rate-limited), `POST /login` (rate-limited), `GET /me`, `POST /change-password`, `POST /forgot-password` (rate-limited), `POST /reset-password` (rate-limited) |
+| `/api/jobs` | Público / Opcional JWT | `GET /meta` (caché en memoria **20s**), `GET /salaries`, `GET /` (filtros, paginación, `sort=match`), `GET /:id` (incrementa `views_count` y devuelve `similar_jobs`), `POST /:id/apply` (`candidate`), `POST /:id/save` (`candidate`), `POST /:id/report` |
+| `/api/candidate` | `candidate` | `GET/PUT /profile`, `POST/DELETE /cv` (PDF max 5 MB), `GET /applications`, `POST /applications/:appId/confirm-hire`, `GET /saved`, `GET/POST/DELETE /alerts` |
+| `/api/company` | `company` *(excepto `/cvs/:filename`)* | `GET /cvs/:filename` (auth: candidato dueño, `company` o `admin`), `GET/PUT /profile`, `GET/POST /jobs`, `PUT/DELETE /jobs/:id`, `POST /jobs/:id/close`, `GET /jobs/:id/applications`, `GET/PATCH /applications/:appId`, `POST /applications/bulk`, `GET /talents`, `GET /billing`, `POST /billing/orders`, `PATCH /billing/orders/:orderId` |
+| `/api/companies` | Público / `candidate` | `GET /`, `GET /:id`, `POST /:id/reviews` (`candidate`) |
+| `/api/admin` | `admin` | `GET /overview`, `POST /users/:id/reset-code`, `PATCH /users/:id/block`, `PUT /billing/settings`, `PATCH /billing/orders/:orderId`, `POST /companies/:id/credits`, `POST /companies/:id/free-trial`, `PATCH /companies/:id/verify`, `PATCH/DELETE /jobs/:id`, `PATCH /reports/:id` |
+| `/api/messages` | Autenticado (dueños o `admin`) | `GET /unread/count`, `GET /:applicationId` (marca como leídos del rol opuesto), `POST /:applicationId` |
+
+---
+
+## 5. Base de Datos Dual (`server/src/db.js`)
+
+- **Local (sin `DATABASE_URL`):** SQLite nativo de Node (`node:sqlite` `DatabaseSync`), WAL activo, `foreign_keys = ON`. Archivo por defecto: `<DATA_DIR>/empleos_hoy.db` (migra automáticamente `empleos_guanare.db` si existe).
+- **Producción (`DATABASE_URL` `postgres://` o `postgresql://`):** Pool de `pg`. SSL `{ rejectUnauthorized: false }` salvo en localhost o `PGSSL=disable`.
+- **Traducción automática `toPgSql(sql)`:**
+  - Reemplaza `?` por `$1, $2, ...`.
+  - Reemplaza `LIKE` por `ILIKE`.
+- **Inserciones con `lastInsertRowid` en PostgreSQL:**
+  - `execute()` agrega automáticamente `RETURNING id` en `INSERT INTO <table>` (si no tiene `RETURNING` ni `ON CONFLICT`) **solo para tablas listadas en `tablesWithId`**.
+- **Tablas (14):**
+  1. `users` (`id`, `role` ∈ `candidate|company|admin`, `is_blocked`, ...)
+  2. `candidate_profiles` (`user_id` PK, JSON en texto para `skills`, `languages`, `experiences`, `education`, `cv_filename`, `profile_visibility`)
+  3. `companies` (`id`, `user_id` unique, `is_verified`, `job_credits`, `plan_name`, `free_trial_until`)
+  4. `jobs` (`id`, `company_id`, `status` ∈ `active|paused|closed|rejected`, `payment_status`, `closure_reason`, JSON en texto para `requirements`, `benefits`, `screening_questions`)
+  5. `applications` (`id`, `UNIQUE(job_id, candidate_id)`, `status` ∈ `postulado|cv_visto|en_proceso|entrevista|finalista|contratado|no_seleccionado`, `hired_at`, `candidate_confirmed_hire`)
+  6. `application_messages` (`id`, `application_id`, `sender_role` ∈ `candidate|company`, `is_read`)
+  7. `saved_jobs` (`id`, `UNIQUE(candidate_id, job_id)`)
+  8. `job_alerts` (`id`, `candidate_id`)
+  9. `company_reviews` (`id`, `company_id`, `rating` 1..5)
+  10. `job_reports` (`id`, `job_id`, `status` ∈ `pending|resolved|dismissed`)
+  11. `cv_files` (`user_id` PK, respaldo base64 en BD cuando no hay R2)
+  12. `platform_settings` (`key` PK, `value` texto — configuración de cobros/banner)
+  13. `payment_orders` (`id`, `company_id`, `job_id`, `plan_type`, `status` ∈ `pending|paid|rejected`)
+  14. `password_resets` (`id`, `user_id`, `code`, `expires_at`, `used`)
+- **Migraciones seguras al iniciar:** `initSchema()` ejecuta `ALTER TABLE ... ADD COLUMN` idempotentes (PG usa `ADD COLUMN IF NOT EXISTS`; SQLite consulta `PRAGMA table_info`).
+- **Índices de rendimiento (8):** `idx_jobs_status_created`, `idx_jobs_company_id`, `idx_applications_job_id`, `idx_applications_candidate_id`, `idx_messages_app_id`, `idx_saved_jobs_cand`, `idx_payment_orders_company`, `idx_password_resets_user`.
+
+---
+
+## 6. Almacenamiento de CVs (`server/src/utils/storage.js`)
+
+- **Escritura (`saveCvFile`):**
+  - Si están configuradas las 4 variables `R2_*` → sube a Cloudflare R2 (`cvs/<basename>`), borra el archivo anterior en R2 (si cambió el nombre) y elimina cualquier copia legacy en `cv_files` para mantener liviano PostgreSQL.
+  - Si NO está configurado R2 → guarda en base64 dentro de `cv_files`.
+- **Lectura (`readCvFile`):** Orden de respaldo triple para no perder CVs antiguos:
+  1. Cloudflare R2 (`cvs/<filename>`).
+  2. Tabla `cv_files` en base de datos.
+  3. Disco local (`uploadsDir`).
+- **Borrado (`deleteCvFile`):** Limpia R2 (si aplica), disco local y tabla `cv_files`.
+
+---
+
+## 7. Correo Transaccional (`server/src/utils/mailer.js`)
+
+Orden de prioridad de `getEmailDriver()`:
+1. **`gmail-script`** (`GMAIL_WEBHOOK_URL` + `GMAIL_WEBHOOK_SECRET`) — **ACTIVO en producción**. Envía `POST` JSON (`{ secret, to, subject, text, html, fromName }`) con `fetch` nativo (sigue redirección `302` de Apps Script). Espera JSON con `{ status: 'ok' }` o `{ status: 'error', message }`.
+2. `brevo` (`BREVO_API_KEY` + `BREVO_SENDER_EMAIL`).
+3. `resend` (`RESEND_API_KEY` + opcional `RESEND_FROM`).
+4. `smtp` (`SMTP_HOST` + `SMTP_USER` + `SMTP_PASS`) — *bloqueado en Render Free (puertos 25/465/587)*.
+5. `manual-whatsapp` (respaldo si no hay ningún proveedor configurado).
+
+> Si alguna vez se actualiza el código del Google Apps Script, debe publicarse como **Aplicación web** con **Ejecutar como: Yo** y **Quién tiene acceso: Cualquier usuario** (*Anyone*) y **Nueva versión**; de lo contrario Google responde `401 Unauthorized`.
+
+---
+
+## 8. Variables de Entorno
+
+| Variable | Obligatoria | Uso |
+|---|---|---|
+| `PORT` | No (`4000`) | Puerto HTTP del servidor |
+| `JWT_SECRET` | **Sí en prod** | Firma de tokens JWT (7 días) |
+| `CORS_ORIGIN` | No (`*`) | Orígenes permitidos |
+| `DATABASE_URL` | Prod | URI PostgreSQL de Neon (vacío → SQLite local) |
+| `PGSSL` | No | `disable` para desactivar SSL en PG |
+| `DATA_DIR` / `UPLOADS_DIR` / `DB_PATH` | Local | Rutas para SQLite y respaldo local |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | Prod | Cloudflare R2 (las 4 juntas activan `cloudflare-r2`) |
+| `GMAIL_WEBHOOK_URL`, `GMAIL_WEBHOOK_SECRET`, `EMAIL_FROM_NAME` | Prod | Envío de correos vía Google Apps Script |
+| `BREVO_API_KEY`, `BREVO_SENDER_EMAIL` | Opcional | Driver alternativo Brevo |
+| `RESEND_API_KEY`, `RESEND_FROM` | Opcional | Driver alternativo Resend |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM` | Opcional | Driver SMTP (solo fuera de Render Free) |
+| `DISABLE_RATE_LIMIT` | No | `1` desactiva rate limit (solo pruebas locales) |
+| `VITE_OFFICIAL_WHATSAPP` | Opcional (build) | Número oficial WhatsApp en el frontend |
+
+---
+
+## 9. Invariantes Críticos y Riesgos a Vigilar (NO romper)
+
+### Reglas inviolables al hacer cambios
+1. **Compatibilidad dual SQLite + PostgreSQL:** Toda consulta SQL nueva debe funcionar en ambos motores. Evitar funciones exclusivas de SQLite (`strftime`, `PRAGMA`) o de PostgreSQL en rutas. Si se crea una tabla nueva con PK `id` y se usa `lastInsertRowid`, **añadirla a `tablesWithId` en `db.js`**.
+2. **Migraciones idempotentes:** Nunca borrar ni renombrar columnas usadas en producción; usar siempre la lista `migrations` en `initSchema()` (`ADD COLUMN IF NOT EXISTS` en PG / `PRAGMA table_info` en SQLite).
+3. **No romper `client/dist` ni caché:** Mantener `immutable` solo en `/assets` y `no-cache` en `index.html`.
+4. **No cambiar `eg_auth_token` en `client/src/api.ts`:** Cerraría la sesión de todos los usuarios activos.
+5. **Sincronización de catálogos:** `CATEGORIES` y `ZONES` están duplicados en `server/src/routes/jobs.js` y `client/src/utils/format.ts`. Si se agrega o cambia una categoría/zona, actualizar **ambos** archivos.
+6. **Compatibilidad de `/api/health`:** No eliminar ni cambiar las claves `status`, `database`, `storage`, `email` (se usan para monitoreo y verificación de despliegues).
+7. **Orden de middlewares en `server/src/routes/company.js`:** `GET /cvs/:filename` está declarado **antes** de `router.use(requireAuth, requireRole('company'))` para permitir que un candidato descargue su propio CV. No moverlo debajo sin ajustar el frontend y las rutas.
+8. **Respaldo triple de lectura en `storage.js`:** Mantener la caída `R2 -> cv_files -> disco` para no romper CVs previos a la migración a R2.
+9. **Node >= 22:** El adaptador SQLite usa `node:sqlite`, disponible en Node 22+ (el `Dockerfile` fija `node:24-alpine`).
+10. **Caché de `/api/jobs/meta`:** Tiene TTL de 20s en memoria; los cambios en `announcement_banner` o contadores pueden tardar hasta 20s en reflejarse.
+
+### Observaciones técnicas detectadas (mejoras futuras opcionales, aún NO modificadas)
+- **Límite de `rateLimit.js`:** Es en memoria por proceso (adecuado para 1 instancia en Render Free; si se escala horizontalmente a múltiples instancias, migrar a Redis/store compartido).
+- **Cuentas demo en `seed.js`:** Revisar/rotar credenciales de demo (`candidato@empleoshoy.com`, `empresa@empleoshoy.com`, `admin@empleoshoy.com`) antes del lanzamiento público masivo.
+- **Duplicación `CATEGORIES` / `ZONES`:** Eventualmente el frontend puede leerlas únicamente de `GET /api/jobs/meta`.
+
+---
+
+## 10. Flujo Seguro para Cualquier Mejora (Checklist)
+
+1. Leer este `CONTEXT.md` y los archivos exactos que se van a tocar.
+2. Confirmar que el cambio no viola ningún invariante de la sección 9.
+3. Hacer cambios **mínimos y aislados** (no refactorizar código no solicitado).
+4. Validar antes de subir:
+   - Si se tocó `client/`: `npm --prefix client run build` (incluye `tsc`).
+   - Si se tocó `server/`: verificar sintaxis, arranque local con SQLite y compatibilidad SQL con PostgreSQL.
+5. Si se modifican variables en Render o Apps Script, confirmar que no se suban secretos a Git.
+6. Después del deploy, comprobar `GET https://empleos-hoy.onrender.com/api/health` y probar el flujo afectado.
+7. Actualizar este `CONTEXT.md` (secciones afectadas + nueva entrada en el historial).
+
+---
+
+## 11. Historial de Cambios
+
+- **2026-12-26:** Creación inicial de `CONTEXT.md` documentando la arquitectura completa actual y verificación en producción: Render (`ok`), Neon PostgreSQL (`postgresql`), Cloudflare R2 (`cloudflare-r2`) y Google Apps Script (`gmail-script`, entrega de código de recuperación probada en Recibidos).
+- **2026-12-26:** Creación de `AGENTS.md` en `empleos-guanare/` y en la raíz del workspace (`joyful-bohr/`, acotado a `empleos-guanare/`) para que Antigravity lea y actualice automáticamente `CONTEXT.md` y respete sus invariantes en futuras conversaciones.
+- **2026-12-26:** Auditoría y endurecimiento de seguridad (validado con pruebas locales aisladas en SQLite y build de frontend, `npm audit` con 0 vulnerabilidades en `server/` y `client/`):
+  - `server/src/index.js`: `x-powered-by` desactivado, cabeceras de seguridad (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Strict-Transport-Security` en producción) y manejador global de errores JSON.
+  - `server/src/middleware/auth.js`: fallo seguro (`fail-closed`) si falta `JWT_SECRET` con `NODE_ENV=production`; `requireAuth` verifica existencia, rol actual y `is_blocked` en BD para revocar sesiones de usuarios bloqueados/eliminados al instante.
+  - `server/src/db.js` + `server/src/routes/auth.js`: columna `password_resets.failed_attempts` (migración idempotente), comparación con `crypto.timingSafeEqual`, invalidación del código tras 5 intentos fallidos, validación de correo y límite de contraseña (6–128 chars).
+  - `server/src/routes/candidate.js`: verificación de firma mágica `%PDF-` en subida de CVs.
+  - `server/src/routes/company.js`: `GET /api/company/cvs/:filename` restringido para rol `company` a candidatos con perfil visible o postulados a esa empresa (+ `nosniff` y `Content-Disposition: inline`); sanitización de `website` (`http/https`) y `logo_color` (`#hex`); `PUT /api/company/jobs/:id` ya no permite activar `is_featured` gratis.
+  - `server/src/routes/companies.js`: proyección explícita de campos públicos (sin exponer `user_id`, `job_credits`, `plan_name` ni `free_trial_until`) y rate limiting en reseñas.
+  - `server/src/routes/jobs.js` y `server/src/routes/messages.js`: rate limiting en reportes y mensajes (+ máximo 2000 caracteres por mensaje).
+  - `server/src/utils/mailer.js`: escape completo (`"` y `'`) en `escapeHtml()`.
+  - `client/src/pages/CompanyDetailPage.tsx`: validación `safeHttpUrl()` antes de renderizar `company.website`.
+- **2026-12-26:** Segunda ronda de endurecimiento antes de commit:
+  - `server/src/db.js`, `server/src/middleware/auth.js`, `server/src/routes/auth.js`, `client/src/components/Navbar.tsx`: columna `users.token_version` (migración idempotente, compatibilidad retroactiva con tokens sin `tv` tratados como `0`). Al cambiar o restablecer contraseña se revocan al instante todos los JWT anteriores (`change-password` devuelve un `token` fresco que `Navbar.tsx` actualiza con `setToken`).
+  - `server/src/routes/auth.js`: respuesta idéntica en `POST /api/auth/forgot-password` (tanto `message` como `delivery`) exista o no el correo, eliminando enumeración de usuarios.
+  - `server/src/routes/company.js`: rate limiter en `GET /api/company/talents` (40 consultas / 5 min por IP) para dificultar scraping.

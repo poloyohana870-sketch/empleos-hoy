@@ -1,13 +1,21 @@
 const express = require('express');
 const { db } = require('../db');
 const { authenticateOptional, requireAuth, requireRole } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 const { formatJobRow } = require('./jobs');
 
 const router = express.Router();
 
+const reviewLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 15,
+  message: 'Demasiadas evaluaciones enviadas en poco tiempo. Intenta más tarde.',
+});
+
 router.get('/', async (_req, res) => {
   const rows = await db.queryAll(
-    `SELECT c.*,
+    `SELECT c.id, c.name, c.rif, c.sector, c.size, c.zone, c.address, c.website,
+            c.whatsapp, c.description, c.logo_color, c.is_verified, c.created_at,
             (SELECT COUNT(*) FROM jobs j WHERE j.company_id = c.id AND j.status = 'active') as active_jobs_count,
             (SELECT AVG(r.rating) FROM company_reviews r WHERE r.company_id = c.id) as avg_rating,
             (SELECT COUNT(*) FROM company_reviews r WHERE r.company_id = c.id) as reviews_count
@@ -29,7 +37,8 @@ router.get('/', async (_req, res) => {
 router.get('/:id', authenticateOptional, async (req, res) => {
   const companyId = Number(req.params.id);
   const company = await db.queryOne(
-    `SELECT c.*,
+    `SELECT c.id, c.name, c.rif, c.sector, c.size, c.zone, c.address, c.website,
+            c.whatsapp, c.description, c.logo_color, c.is_verified, c.created_at,
             (SELECT AVG(r.rating) FROM company_reviews r WHERE r.company_id = c.id) as avg_rating,
             (SELECT COUNT(*) FROM company_reviews r WHERE r.company_id = c.id) as reviews_count
      FROM companies c
@@ -81,7 +90,7 @@ router.get('/:id', authenticateOptional, async (req, res) => {
   });
 });
 
-router.post('/:id/reviews', requireAuth, requireRole('candidate'), async (req, res) => {
+router.post('/:id/reviews', reviewLimiter, requireAuth, requireRole('candidate'), async (req, res) => {
   const companyId = Number(req.params.id);
   const { rating, title, pros = '', cons = '', position = '' } = req.body || {};
 

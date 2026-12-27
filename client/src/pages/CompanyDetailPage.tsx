@@ -15,6 +15,13 @@ import { useAuth } from '../context/AuthContext';
 import { Company, CompanyReview, Job } from '../types';
 import { formatSalary, getInitials, timeAgoEs } from '../utils/format';
 
+function safeHttpUrl(url?: string): string | null {
+  if (!url) return null;
+  const trimmed = url.trim();
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  return null;
+}
+
 export default function CompanyDetailPage() {
   const { id } = useParams();
   const { user, openAuthModal } = useAuth();
@@ -131,11 +138,11 @@ export default function CompanyDetailPage() {
                   </span>
                 )}
                 {company.rif && <span>RIF: {company.rif}</span>}
-                {company.website && (
+                {safeHttpUrl(company.website) && (
                   <a
-                    href={company.website}
+                    href={safeHttpUrl(company.website)!}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[#0052cc] hover:underline"
                   >
                     <Globe className="h-3.5 w-3.5" />

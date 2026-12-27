@@ -1,8 +1,15 @@
 const express = require('express');
 const { db } = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { createRateLimiter } = require('../middleware/rateLimit');
 
 const router = express.Router();
+
+const messageLimiter = createRateLimiter({
+  windowMs: 5 * 60 * 1000,
+  max: 60,
+  message: 'Estás enviando mensajes demasiado rápido. Espera un momento.',
+});
 
 router.use(requireAuth);
 
@@ -83,22 +90,26 @@ router.get('/:applicationId', async (req, res) => {
   });
 });
 
-router.post('/:applicationId', async (req, res) => {
+router.post('/:applicationId', messageLimiter, async (req, res) => {
   const applicationId = Number(req.params.applicationId);
   const access = await canAccessApplication(req.user, applicationId);
   if (access === null) return res.status(404).json({ error: 'Postulación no encontrada.' });
   if (access === false) return res.status(403).json({ error: 'No autorizado.' });
 
   const { body } = req.body || {};
-  if (!body || !String(body).trim()) {
+  const trimmedBody = String(body || '').trim();
+  if (!trimmedBody) {
     return res.status(400).json({ error: 'Escribe un mensaje antes de enviar.' });
+  }
+  if (trimmedBody.length > 2000) {
+    return res.status(400).json({ error: 'El mensaje no puede superar los 2000 caracteres.' });
   }
 
   const senderRole = req.user.role === 'company' ? 'company' : 'candidate';
   const result = await db.execute(
     `INSERT INTO application_messages (application_id, sender_id, sender_role, body)
      VALUES (?, ?, ?, ?)`,
-    [applicationId, req.user.id, senderRole, String(body).trim()]
+    [applicationId, req.user.id, senderRole, trimmedBody]
   );
 
   const message = await db.queryOne(
