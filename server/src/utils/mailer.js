@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 
 function getEmailDriver() {
+  if (process.env.GMAIL_WEBHOOK_URL) return 'gmail-script';
   if (process.env.BREVO_API_KEY) return 'brevo';
   if (process.env.RESEND_API_KEY) return 'resend';
   if (process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS) return 'smtp';
@@ -89,6 +90,32 @@ async function sendViaResend({ to, subject, text, html }) {
   return { sent: true, driver: 'resend' };
 }
 
+async function sendViaGmailWebhook({ to, subject, text, html }) {
+  const url = (process.env.GMAIL_WEBHOOK_URL || '').trim();
+  const secret = (process.env.GMAIL_WEBHOOK_SECRET || '').trim();
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      secret,
+      to,
+      subject,
+      text,
+      html,
+      fromName: process.env.EMAIL_FROM_NAME || 'Empleos Hoy',
+    }),
+  });
+  if (!res.ok) {
+    const errBody = await res.text();
+    throw new Error(`Gmail Script error (${res.status}): ${errBody}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (data.status === 'error') {
+    throw new Error(data.message || 'Error ejecutando Gmail Apps Script.');
+  }
+  return { sent: true, driver: 'gmail-script' };
+}
+
 async function sendPasswordResetEmail({ to, fullName, code }) {
   const driver = getEmailDriver();
   if (driver === 'manual-whatsapp') {
@@ -97,6 +124,9 @@ async function sendPasswordResetEmail({ to, fullName, code }) {
 
   const content = buildResetEmailContent({ fullName, code });
 
+  if (driver === 'gmail-script') {
+    return sendViaGmailWebhook({ to, ...content });
+  }
   if (driver === 'brevo') {
     return sendViaBrevo({ to, fullName, ...content });
   }
