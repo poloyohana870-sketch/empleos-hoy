@@ -47,6 +47,7 @@
 empleos-guanare/
 ├── AGENTS.md                  # Reglas siempre activas: leer/actualizar CONTEXT.md y proteger invariantes
 ├── CONTEXT.md                 # Este documento (arquitectura + reglas + historial)
+├── LAUNCH_CHECKLIST.md        # Checklist de lanzamiento y limpieza de datos demo
 ├── README.md                  # Guía de instalación local y despliegue gratuito
 ├── package.json               # Scripts raíz (install:all, build, start) — Node >= 22
 ├── Dockerfile                 # Multi-stage node:24-alpine (build client + prod server)
@@ -72,6 +73,8 @@ empleos-guanare/
 │       ├── components/
 │       │   ├── Navbar.tsx     # Navegación, menú de cuenta, cambio de clave y polling de mensajes (15s)
 │       │   ├── BrandLogo.tsx
+│       │   ├── CompanyAvatar.tsx # Logo real de empresa (R2/BD) con fallback a iniciales
+│       │   ├── EmailVerificationBanner.tsx # Banner no bloqueante para verificar correo (6 dígitos)
 │       │   ├── AuthModal.tsx  # Login, registro y recuperación de contraseña
 │       │   ├── JobCard.tsx
 │       │   ├── JobDetailPanel.tsx
@@ -95,6 +98,7 @@ empleos-guanare/
         ├── index.js           # Arranque Express, CORS, rutas /api/*, estáticos + SPA fallback
         ├── db.js              # Adaptador dual SQLite/PostgreSQL, esquema, migraciones e índices
         ├── seed.js            # Datos demo iniciales + migración de correos legacy + settings base
+        ├── cleanup_demo.js    # Limpieza segura (dry-run por defecto; --confirm para borrar demo sin tocar admin)
         ├── middleware/
         │   ├── auth.js        # JWT (7d), authenticateOptional, requireAuth, requireRole
         │   └── rateLimit.js   # Sliding window en memoria por IP (sin deps externas)
@@ -309,3 +313,11 @@ Orden de prioridad de `getEmailDriver()`:
   - `client/src/pages/JobDetailPage.tsx` + `server/src/index.js`: ruta directa compartible `/empleos/:id` con vacantes similares e inyección server-side de meta tags OG dinámicos por vacante activa (con escape HTML).
   - `client/src/components/JobDetailPanel.tsx`: compartir por WhatsApp ahora incluye el enlace directo `/empleos/:id`, botón **Enlace** (copiar URL), link **Abrir página de la oferta** y aviso breve de seguridad anti-estafa.
   - `client/src/pages/LegalPage.tsx` + `client/src/App.tsx`: páginas `/seguridad`, `/privacidad` y `/terminos`, más enlaces y aviso anti-estafa en el footer.
+- **2026-12-26 (Notificaciones automáticas por correo — Fase 2, Paso 1):**
+  - `server/src/utils/mailer.js`: transporte centralizado en `dispatchEmail()`, control de cuota diaria (`MAX_NOTIFICATION_EMAILS_PER_DAY`, defecto `60` para reservar margen en Gmail Apps Script y nunca bloquear recuperaciones de clave) y plantillas `sendApplicationStatusEmail`, `sendNewMessageEmail`, `sendJobAlertMatchEmail`.
+  - `server/src/routes/company.js`: dispara correos asíncronos (sin bloquear HTTP) al avanzar postulantes a `entrevista`/`finalista`/`contratado` (individual y masivo) y al publicar vacantes activas que coincidan con `job_alerts` (máx. 10 candidatos por vacante).
+  - `server/src/routes/messages.js`: avisa por correo únicamente en el primer mensaje no leído de un hilo para evitar spam y proteger la cuota diaria.
+- **2026-12-28 (Logos de empresa en R2, verificación de correo, `/talents` protegido y limpieza demo — Pasos 2, 3 y 4):**
+  - **Paso 2 (Logos reales):** `server/src/db.js` (`companies.logo_filename` + tabla `company_logo_files` como respaldo en BD), `server/src/utils/storage.js` (`saveCompanyLogoFile`, `readCompanyLogoFile`, `deleteCompanyLogoFile` en `logos/<filename>` en R2), `server/src/routes/company.js` (`POST/DELETE /api/company/logo`, máx. 2 MB PNG/JPG/WebP validado por firma mágica, sin SVG), `server/src/routes/companies.js` (`GET /api/companies/logos/:filename` con caché inmutable 7 días + `nosniff`), `server/src/routes/jobs.js` (`company_logo_filename`), `client/src/components/CompanyAvatar.tsx`, `JobCard.tsx`, `JobDetailPanel.tsx`, `CompaniesPage.tsx`, `CompanyDetailPage.tsx` y UI de subida/eliminación en `CompanyDashboard.tsx`.
+  - **Paso 3 (Verificación de correo + `/talents`):** `server/src/db.js` (`users.email_verified` default `1` para compatibilidad retroactiva + tabla `email_verifications` en `tablesWithId`), `server/src/utils/mailer.js` (`sendEmailVerificationEmail`), `server/src/routes/auth.js` (envío asíncrono en `/register`, nuevos `POST /api/auth/send-verification` y `POST /api/auth/verify-email` con `timingSafeEqual` y bloqueo tras 5 fallos), `client/src/components/EmailVerificationBanner.tsx` (en `App.tsx`). `GET /api/company/talents` ahora oculta `email`, `phone` y `cv_filename` a empresas con `is_verified = 0` (`talents_contact_unlocked: false`) y `CompanyDashboard.tsx` muestra el aviso de verificación.
+  - **Paso 4 (Lanzamiento):** `server/src/cleanup_demo.js` (modo dry-run por defecto, `--confirm` para borrar cuentas demo preservando `admin@empleoshoy.com`) y `LAUNCH_CHECKLIST.md`.

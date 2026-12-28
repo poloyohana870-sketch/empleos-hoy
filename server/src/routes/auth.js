@@ -4,7 +4,11 @@ const bcrypt = require('bcryptjs');
 const { db, nowIso } = require('../db');
 const { signToken, requireAuth } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
-const { sendPasswordResetEmail, isSmtpConfigured } = require('../utils/mailer');
+const {
+  sendPasswordResetEmail,
+  sendEmailVerificationEmail,
+  isSmtpConfigured,
+} = require('../utils/mailer');
 
 const router = express.Router();
 
@@ -71,7 +75,7 @@ router.post('/register', registerLimiter, async (req, res) => {
   try {
     const userId = await db.transaction(async (tx) => {
       const result = await tx.execute(
-        'INSERT INTO users (email, password_hash, role, full_name, phone) VALUES (?, ?, ?, ?, ?)',
+        'INSERT INTO users (email, password_hash, role, full_name, phone, email_verified) VALUES (?, ?, ?, ?, ?, 0)',
         [normalizedEmail, passwordHash, role, String(full_name).trim(), String(phone).trim()]
       );
       const uid = result.lastInsertRowid;
@@ -101,14 +105,38 @@ router.post('/register', registerLimiter, async (req, res) => {
       return uid;
     });
 
-    const user = await db.queryOne('SELECT id, email, role, full_name, phone FROM users WHERE id = ?', [
-      userId,
-    ]);
+    const userRow = await db.queryOne(
+      'SELECT id, email, role, full_name, phone, email_verified FROM users WHERE id = ?',
+      [userId]
+    );
+    const user = {
+      ...userRow,
+      email_verified: Boolean(userRow.email_verified),
+    };
     const company =
       role === 'company'
         ? await db.queryOne('SELECT * FROM companies WHERE user_id = ?', [userId])
         : null;
     const token = signToken(user);
+
+    // Send 6-digit email verification code asynchronously
+    if (isSmtpConfigured()) {
+      const verifyCode = String(crypto.randomInt(100000, 999999));
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      await db.execute(
+        'INSERT INTO email_verifications (user_id, code, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)',
+        [userId, verifyCode, expiresAt, nowIso()]
+      );
+      setImmediate(() => {
+        sendEmailVerificationEmail({
+          to: user.email,
+          fullName: user.full_name,
+          code: verifyCode,
+        }).catch((mailErr) => {
+          console.error('Error enviando verificación de correo:', mailErr.message);
+        });
+      });
+    }
 
     return res.status(201).json({ token, user, company });
   } catch (err) {
@@ -143,6 +171,7 @@ router.post('/login', loginLimiter, async (req, res) => {
     role: user.role,
     full_name: user.full_name,
     phone: user.phone,
+    email_verified: Boolean(user.email_verified),
   };
   const company =
     user.role === 'company'
@@ -154,21 +183,126 @@ router.post('/login', loginLimiter, async (req, res) => {
 });
 
 router.get('/me', requireAuth, async (req, res) => {
-  const user = await db.queryOne(
-    'SELECT id, email, role, full_name, phone, is_blocked, created_at FROM users WHERE id = ?',
+  const userRow = await db.queryOne(
+    'SELECT id, email, role, full_name, phone, is_blocked, email_verified, created_at FROM users WHERE id = ?',
     [req.user.id]
   );
-  if (!user) {
+  if (!userRow) {
     return res.status(404).json({ error: 'Usuario no encontrado.' });
   }
-  if (user.is_blocked) {
+  if (userRow.is_blocked) {
     return res.status(403).json({ error: 'Cuenta suspendida.' });
   }
+  const user = {
+    ...userRow,
+    email_verified: Boolean(userRow.email_verified),
+  };
   const company =
     user.role === 'company'
       ? await db.queryOne('SELECT * FROM companies WHERE user_id = ?', [user.id])
       : null;
   return res.json({ user, company });
+});
+
+router.post('/send-verification', requireAuth, resetLimiter, async (req, res) => {
+  const user = await db.queryOne(
+    'SELECT id, email, full_name, email_verified FROM users WHERE id = ?',
+    [req.user.id]
+  );
+  if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
+  if (user.email_verified) {
+    return res.json({ ok: true, already_verified: true, message: 'Tu correo ya está verificado.' });
+  }
+  if (!isSmtpConfigured()) {
+    return res.status(503).json({
+      error: 'El envío automático de correo no está disponible en este momento.',
+    });
+  }
+
+  const code = String(crypto.randomInt(100000, 999999));
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+
+  await db.execute('UPDATE email_verifications SET used = 1 WHERE user_id = ? AND used = 0', [
+    user.id,
+  ]);
+  await db.execute(
+    'INSERT INTO email_verifications (user_id, code, expires_at, used, created_at) VALUES (?, ?, ?, 0, ?)',
+    [user.id, code, expiresAt, nowIso()]
+  );
+
+  try {
+    await sendEmailVerificationEmail({
+      to: user.email,
+      fullName: user.full_name,
+      code,
+    });
+    return res.json({
+      ok: true,
+      message: 'Enviamos un código de 6 dígitos a tu correo electrónico.',
+    });
+  } catch (err) {
+    console.error('Error enviando código de verificación:', err.message);
+    return res.status(500).json({ error: 'No se pudo enviar el correo. Intenta más tarde.' });
+  }
+});
+
+router.post('/verify-email', requireAuth, resetLimiter, async (req, res) => {
+  const { code } = req.body || {};
+  if (!code || !String(code).trim()) {
+    return res.status(400).json({ error: 'Ingresa el código de verificación de 6 dígitos.' });
+  }
+
+  const user = await db.queryOne('SELECT id, email_verified FROM users WHERE id = ?', [req.user.id]);
+  if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
+  if (user.email_verified) {
+    return res.json({ ok: true, email_verified: true, message: 'Tu correo ya está verificado.' });
+  }
+
+  const row = await db.queryOne(
+    `SELECT id, code, expires_at, failed_attempts
+     FROM email_verifications
+     WHERE user_id = ? AND used = 0
+     ORDER BY id DESC LIMIT 1`,
+    [req.user.id]
+  );
+
+  if (!row || row.expires_at < nowIso()) {
+    return res.status(400).json({ error: 'Código inválido o expirado. Solicita uno nuevo.' });
+  }
+
+  const expectedBuf = Buffer.from(String(row.code), 'utf8');
+  const providedBuf = Buffer.from(String(code).trim(), 'utf8');
+  const match =
+    expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+
+  if (!match) {
+    const attempts = Number(row.failed_attempts || 0) + 1;
+    if (attempts >= 5) {
+      await db.execute(
+        'UPDATE email_verifications SET failed_attempts = ?, used = 1 WHERE id = ?',
+        [attempts, row.id]
+      );
+      return res.status(400).json({
+        error: 'Demasiados intentos incorrectos. Solicita un nuevo código de verificación.',
+      });
+    }
+    await db.execute('UPDATE email_verifications SET failed_attempts = ? WHERE id = ?', [
+      attempts,
+      row.id,
+    ]);
+    return res.status(400).json({ error: 'Código incorrecto. Verifica e intenta de nuevo.' });
+  }
+
+  await db.transaction(async (tx) => {
+    await tx.execute('UPDATE users SET email_verified = 1 WHERE id = ?', [req.user.id]);
+    await tx.execute('UPDATE email_verifications SET used = 1 WHERE id = ?', [row.id]);
+  });
+
+  return res.json({
+    ok: true,
+    email_verified: true,
+    message: '¡Correo electrónico verificado correctamente!',
+  });
 });
 
 router.post('/change-password', requireAuth, async (req, res) => {

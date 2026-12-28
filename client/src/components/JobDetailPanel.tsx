@@ -22,10 +22,10 @@ import {
 import { apiRequest } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { Job } from '../types';
+import CompanyAvatar from './CompanyAvatar';
 import {
   APPLICATION_STATUS_META,
   formatSalary,
-  getInitials,
   timeAgoEs,
 } from '../utils/format';
 
@@ -153,12 +153,12 @@ export default function JobDetailPanel({
       <div className="p-5 sm:p-6 border-b border-slate-100 bg-gradient-to-b from-slate-50/80 to-white">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3.5">
-            <div
-              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-white font-bold text-lg shadow-sm"
-              style={{ backgroundColor: job.company.logo_color || '#0d3878' }}
-            >
-              {getInitials(job.company.name)}
-            </div>
+            <CompanyAvatar
+              name={job.company.name}
+              logoColor={job.company.logo_color}
+              logoFilename={job.company.logo_filename}
+              className="h-14 w-14 rounded-2xl text-lg shadow-sm"
+            />
             <div>
               <h2 className="font-display text-xl font-extrabold text-slate-900 leading-snug">
                 {job.title}

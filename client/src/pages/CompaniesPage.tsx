@@ -2,8 +2,8 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BadgeCheck, Briefcase, Building2, MapPin, Search, Star } from 'lucide-react';
 import { apiRequest } from '../api';
+import CompanyAvatar from '../components/CompanyAvatar';
 import { Company } from '../types';
-import { getInitials } from '../utils/format';
 
 export default function CompaniesPage() {
   const [companies, setCompanies] = useState<Company[]>([]);
@@ -65,12 +65,12 @@ export default function CompaniesPage() {
             >
               <div>
                 <div className="flex items-start gap-3.5">
-                  <div
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-white font-bold text-base"
-                    style={{ backgroundColor: c.logo_color || '#0d3878' }}
-                  >
-                    {getInitials(c.name)}
-                  </div>
+                  <CompanyAvatar
+                    name={c.name}
+                    logoColor={c.logo_color}
+                    logoFilename={c.logo_filename}
+                    className="h-12 w-12 rounded-xl text-base"
+                  />
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <h2 className="font-display font-bold text-slate-900 group-hover:text-[#0052cc] truncate">

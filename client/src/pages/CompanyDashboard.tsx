@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   FileText,
+  Lock,
   MapPin,
   MessageCircle,
   MessageSquare,
@@ -18,10 +19,13 @@ import {
   Search,
   Sparkles,
   Trash2,
+  Upload,
   Users,
 } from 'lucide-react';
 import { apiRequest, getToken } from '../api';
 import ChatDrawer from '../components/ChatDrawer';
+import CompanyAvatar from '../components/CompanyAvatar';
+import { getOfficialWhatsappUrl } from '../config/brand';
 import { useAuth } from '../context/AuthContext';
 import { ApplicationStatus, Company, Job, ScreeningQuestion } from '../types';
 import {
@@ -105,8 +109,11 @@ export default function CompanyDashboard() {
   const [talentOnlyPdf, setTalentOnlyPdf] = useState(false);
   const [talents, setTalents] = useState<any[]>([]);
 
-  // Company profile msg
+  // Company profile msg & logo state
   const [profileMsg, setProfileMsg] = useState('');
+  const [logoUploading, setLogoUploading] = useState(false);
+  const [logoError, setLogoError] = useState('');
+  const [talentsContactUnlocked, setTalentsContactUnlocked] = useState(true);
 
   // Chat drawer
   const [chatApplicationId, setChatApplicationId] = useState<number | null>(null);
@@ -166,8 +173,11 @@ export default function CompanyDashboard() {
     if (talentMaxSalary) params.set('max_salary', talentMaxSalary);
     if (talentAvailability) params.set('availability', talentAvailability);
     if (talentOnlyPdf) params.set('has_cv', '1');
-    const res = await apiRequest<{ talents: any[] }>(`/api/company/talents?${params.toString()}`);
+    const res = await apiRequest<{ talents: any[]; talents_contact_unlocked?: boolean }>(
+      `/api/company/talents?${params.toString()}`
+    );
     setTalents(res.talents);
+    setTalentsContactUnlocked(res.talents_contact_unlocked !== false);
   };
 
   useEffect(() => {
@@ -503,6 +513,47 @@ export default function CompanyDashboard() {
     await refreshMe();
     setProfileMsg('Perfil de empresa actualizado.');
     setTimeout(() => setProfileMsg(''), 3000);
+  };
+
+  const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !company) return;
+    setLogoError('');
+    setLogoUploading(true);
+    try {
+      const formData = new FormData();
+      formData.append('logo', file);
+      const res = await apiRequest<{ logo_filename: string }>('/api/company/logo', {
+        method: 'POST',
+        body: formData,
+      });
+      setCompany({ ...company, logo_filename: res.logo_filename });
+      await refreshMe();
+      setProfileMsg('Logo actualizado correctamente.');
+      setTimeout(() => setProfileMsg(''), 3000);
+    } catch (err: any) {
+      setLogoError(err.message || 'No se pudo subir el logo.');
+    } finally {
+      setLogoUploading(false);
+    }
+  };
+
+  const handleDeleteLogo = async () => {
+    if (!company || !company.logo_filename) return;
+    setLogoError('');
+    setLogoUploading(true);
+    try {
+      await apiRequest('/api/company/logo', { method: 'DELETE' });
+      setCompany({ ...company, logo_filename: '' });
+      await refreshMe();
+      setProfileMsg('Logo eliminado.');
+      setTimeout(() => setProfileMsg(''), 3000);
+    } catch (err: any) {
+      setLogoError(err.message || 'No se pudo eliminar el logo.');
+    } finally {
+      setLogoUploading(false);
+    }
   };
 
   const totalApplicants = jobs.reduce((acc, j) => acc + (j.applicants_count || 0), 0);
@@ -1679,6 +1730,31 @@ export default function CompanyDashboard() {
                 </div>
               </div>
 
+              {!talentsContactUnlocked && (
+                <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
+                  <div className="flex items-start gap-2.5">
+                    <Lock className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <strong className="block">Datos de contacto protegidos</strong>
+                      Puedes explorar perfiles y habilidades en Guanare. Para ver WhatsApp, correo
+                      y descargar CVs de candidatos que aún no se han postulado, solicita la
+                      verificación oficial de tu empresa.
+                    </div>
+                  </div>
+                  <a
+                    href={getOfficialWhatsappUrl(
+                      `Hola equipo de Empleos Hoy, deseo verificar mi empresa "${company?.name || ''}" para desbloquear el buscador de talentos.`
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 font-bold text-white shrink-0"
+                  >
+                    <MessageCircle className="h-4 w-4" />
+                    Solicitar verificación
+                  </a>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {talents.map((t) => (
                   <div key={t.id} className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2.5">
@@ -1691,15 +1767,22 @@ export default function CompanyDashboard() {
                           {t.zone} • {t.experience_years} años de experiencia
                         </p>
                       </div>
-                      {t.phone && (
-                        <a
-                          href={`https://wa.me/${t.phone.replace(/[^\d]/g, '')}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-bold text-emerald-700"
-                        >
-                          WhatsApp
-                        </a>
+                      {t.contact_locked ? (
+                        <span className="inline-flex items-center gap-1 rounded-lg bg-slate-100 border border-slate-200 px-2.5 py-1.5 text-[11px] font-bold text-slate-500 shrink-0">
+                          <Lock className="h-3 w-3" />
+                          Verificación
+                        </span>
+                      ) : (
+                        t.phone && (
+                          <a
+                            href={`https://wa.me/${t.phone.replace(/[^\d]/g, '')}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1.5 text-xs font-bold text-emerald-700 shrink-0"
+                          >
+                            WhatsApp
+                          </a>
+                        )
                       )}
                     </div>
                     {t.summary && <p className="text-xs text-slate-600 line-clamp-2">{t.summary}</p>}
@@ -1954,6 +2037,47 @@ export default function CompanyDashboard() {
               <h2 className="font-display font-bold text-lg text-slate-900">
                 Información pública de la empresa
               </h2>
+
+              <div className="flex flex-col sm:flex-row sm:items-center gap-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <CompanyAvatar
+                  name={company.name}
+                  logoColor={company.logo_color}
+                  logoFilename={company.logo_filename}
+                  className="h-16 w-16 rounded-2xl text-xl"
+                />
+                <div className="flex-1 space-y-1">
+                  <p className="text-sm font-bold text-slate-800">Logo de tu empresa</p>
+                  <p className="text-xs text-slate-500">
+                    PNG, JPG o WebP (máx. 2 MB). Se mostrará en tus vacantes y en el directorio.
+                  </p>
+                  {logoError && <p className="text-xs font-semibold text-rose-600">{logoError}</p>}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-white border border-slate-300 hover:border-[#0052cc] px-3.5 py-2 text-xs font-bold text-slate-700 transition">
+                    <Upload className="h-4 w-4 text-[#0052cc]" />
+                    {logoUploading ? 'Subiendo...' : company.logo_filename ? 'Cambiar logo' : 'Subir logo'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      disabled={logoUploading}
+                      onChange={handleUploadLogo}
+                    />
+                  </label>
+                  {company.logo_filename && (
+                    <button
+                      type="button"
+                      disabled={logoUploading}
+                      onClick={handleDeleteLogo}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 px-3 py-2 text-xs font-bold text-rose-700 transition"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Quitar
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">Razón social</label>

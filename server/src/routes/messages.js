@@ -2,6 +2,7 @@ const express = require('express');
 const { db } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
+const { sendNewMessageEmail } = require('../utils/mailer');
 
 const router = express.Router();
 
@@ -106,6 +107,12 @@ router.post('/:applicationId', messageLimiter, async (req, res) => {
   }
 
   const senderRole = req.user.role === 'company' ? 'company' : 'candidate';
+  const unreadBeforeRow = await db.queryOne(
+    'SELECT COUNT(*) as c FROM application_messages WHERE application_id = ? AND sender_role = ? AND is_read = 0',
+    [applicationId, senderRole]
+  );
+  const unreadBefore = Number(unreadBeforeRow?.c || 0);
+
   const result = await db.execute(
     `INSERT INTO application_messages (application_id, sender_id, sender_role, body)
      VALUES (?, ?, ?, ?)`,
@@ -119,6 +126,33 @@ router.post('/:applicationId', messageLimiter, async (req, res) => {
      WHERE m.id = ?`,
     [result.lastInsertRowid]
   );
+
+  // Notify recipient only on the first unread message in this thread to avoid email spam / quota burn
+  if (unreadBefore === 0) {
+    const recipientUserId = senderRole === 'company' ? access.candidate_id : access.company_user_id;
+    const senderLabel = senderRole === 'company' ? access.company_name : access.candidate_name;
+    const targetPath =
+      senderRole === 'company' ? '/candidato?tab=postulaciones' : '/empresa';
+
+    setImmediate(async () => {
+      try {
+        const recipient = await db.queryOne(
+          'SELECT email, full_name, is_blocked FROM users WHERE id = ?',
+          [recipientUserId]
+        );
+        if (recipient && !recipient.is_blocked) {
+          await sendNewMessageEmail({
+            to: recipient.email,
+            recipientName: recipient.full_name,
+            senderName: senderLabel,
+            jobTitle: access.job_title,
+            preview: trimmedBody,
+            targetPath,
+          });
+        }
+      } catch {}
+    });
+  }
 
   res.status(201).json({ message });
 });

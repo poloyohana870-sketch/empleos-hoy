@@ -1,11 +1,84 @@
 const express = require('express');
 const path = require('path');
+const multer = require('multer');
 const { db, safeJsonParse, nowIso } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
 const { computeMatchScore } = require('../utils/matching');
-const { readCvFile } = require('../utils/storage');
+const {
+  readCvFile,
+  saveCompanyLogoFile,
+  deleteCompanyLogoFile,
+} = require('../utils/storage');
 const { getBillingSettings } = require('../utils/billing');
+
+const logoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+});
+
+function detectImageType(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+  // PNG
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    return { mime: 'image/png', ext: '.png' };
+  }
+  // JPEG
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: '.jpg' };
+  }
+  // WebP (RIFF....WEBP)
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { mime: 'image/webp', ext: '.webp' };
+  }
+  return null;
+}
+const {
+  sendApplicationStatusEmail,
+  sendJobAlertMatchEmail,
+} = require('../utils/mailer');
+
+function normalizeText(str) {
+  return String(str || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+async function notifyMatchingJobAlerts(job) {
+  try {
+    const alerts = await db.queryAll(
+      `SELECT ja.candidate_id, ja.query, ja.category, ja.zone, ja.modality,
+              u.email, u.full_name, u.is_blocked
+       FROM job_alerts ja
+       JOIN users u ON u.id = ja.candidate_id
+       WHERE COALESCE(u.is_blocked, 0) = 0`
+    );
+    const titleNorm = normalizeText(job.title);
+    const descNorm = normalizeText(job.description);
+    const zoneNorm = normalizeText(job.zone);
+    const notified = new Set();
+
+    for (const al of alerts) {
+      if (notified.size >= 10) break;
+      if (notified.has(al.candidate_id)) continue;
+      if (al.category && al.category !== job.category) continue;
+      if (al.modality && al.modality !== job.modality) continue;
+      if (al.zone && !zoneNorm.includes(normalizeText(al.zone))) continue;
+      if (al.query) {
+        const qNorm = normalizeText(al.query).trim();
+        if (qNorm && !titleNorm.includes(qNorm) && !descNorm.includes(qNorm)) continue;
+      }
+      notified.add(al.candidate_id);
+      sendJobAlertMatchEmail({ to: al.email, fullName: al.full_name, job }).catch(() => {});
+    }
+  } catch (err) {
+    console.error('Error procesando alertas de vacante:', err.message);
+  }
+}
 
 const router = express.Router();
 
@@ -131,6 +204,53 @@ router.put('/profile', async (req, res) => {
 
   const updated = await getMyCompany(req.user.id);
   res.json({ company: { ...updated, is_verified: Boolean(updated.is_verified) } });
+});
+
+router.post('/logo', (req, res) => {
+  logoUpload.single('logo')(req, res, async (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'El logo no debe superar 2 MB.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Selecciona una imagen PNG, JPG o WebP.' });
+    }
+    const imgType = detectImageType(req.file.buffer);
+    if (!imgType) {
+      return res
+        .status(400)
+        .json({ error: 'Formato inválido. Sube una imagen PNG, JPG o WebP (no SVG).' });
+    }
+
+    try {
+      const company = await getMyCompany(req.user.id);
+      if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+
+      const storedName = `logo_company_${company.id}_${Date.now()}${imgType.ext}`;
+      const storageDriver = await saveCompanyLogoFile({
+        companyId: company.id,
+        filename: storedName,
+        mimeType: imgType.mime,
+        buffer: req.file.buffer,
+        previousFilename: company.logo_filename || '',
+      });
+      await db.execute('UPDATE companies SET logo_filename = ? WHERE id = ?', [
+        storedName,
+        company.id,
+      ]);
+      return res.json({ logo_filename: storedName, storage: storageDriver });
+    } catch (uploadErr) {
+      console.error('Error al guardar logo de empresa:', uploadErr);
+      return res.status(500).json({ error: 'No se pudo guardar el logo.' });
+    }
+  });
+});
+
+router.delete('/logo', async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+  await deleteCompanyLogoFile(company.id, company.logo_filename || '');
+  await db.execute("UPDATE companies SET logo_filename = '' WHERE id = ?", [company.id]);
+  res.json({ ok: true });
 });
 
 router.get('/jobs', async (req, res) => {
@@ -288,6 +408,21 @@ router.post('/jobs', async (req, res) => {
       amount_usd: amountUsd,
       message:
         'Vacante guardada como pendiente de pago. Reporta tu pago o coordina por WhatsApp para activarla.',
+    });
+  }
+
+  if (initialStatus === 'active') {
+    setImmediate(() => {
+      notifyMatchingJobAlerts({
+        id: jobId,
+        title: String(title).trim(),
+        category: String(category),
+        zone: String(zone),
+        modality: String(modality),
+        contract_type: String(contract_type),
+        description: String(description).trim(),
+        company_name: company.name,
+      });
     });
   }
 
@@ -596,6 +731,31 @@ router.patch('/applications/:appId', async (req, res) => {
     );
   }
 
+  if (['entrevista', 'finalista', 'contratado'].includes(nextStatus) && nextStatus !== row.status) {
+    setImmediate(async () => {
+      try {
+        const info = await db.queryOne(
+          `SELECT u.email, u.full_name, j.title as job_title
+           FROM applications a
+           JOIN users u ON u.id = a.candidate_id
+           JOIN jobs j ON j.id = a.job_id
+           WHERE a.id = ?`,
+          [appId]
+        );
+        if (info) {
+          await sendApplicationStatusEmail({
+            to: info.email,
+            fullName: info.full_name,
+            jobTitle: info.job_title,
+            companyName: company.name,
+            status: nextStatus,
+            feedback: candidate_feedback !== undefined ? String(candidate_feedback) : '',
+          });
+        }
+      } catch {}
+    });
+  }
+
   res.json({ ok: true, status: nextStatus });
 });
 
@@ -616,13 +776,14 @@ router.post('/applications/bulk', async (req, res) => {
 
   const now = nowIso();
   let updated = 0;
+  const newlyNotifiable = [];
 
   await db.transaction(async (tx) => {
     for (const rawId of application_ids) {
       const appId = Number(rawId);
       if (!appId) continue;
       const owned = await tx.queryOne(
-        `SELECT a.id, a.hired_at FROM applications a
+        `SELECT a.id, a.status, a.hired_at FROM applications a
          JOIN jobs j ON j.id = a.job_id
          WHERE a.id = ? AND j.company_id = ?`,
         [appId, company.id]
@@ -641,14 +802,48 @@ router.post('/applications/bulk', async (req, res) => {
           [status, hiredAt, now, appId]
         );
       }
+      if (['entrevista', 'finalista', 'contratado'].includes(status) && owned.status !== status) {
+        newlyNotifiable.push(appId);
+      }
       updated += 1;
     }
   });
+
+  if (newlyNotifiable.length > 0) {
+    setImmediate(async () => {
+      for (const appId of newlyNotifiable.slice(0, 15)) {
+        try {
+          const info = await db.queryOne(
+            `SELECT u.email, u.full_name, j.title as job_title
+             FROM applications a
+             JOIN users u ON u.id = a.candidate_id
+             JOIN jobs j ON j.id = a.job_id
+             WHERE a.id = ?`,
+            [appId]
+          );
+          if (info) {
+            await sendApplicationStatusEmail({
+              to: info.email,
+              fullName: info.full_name,
+              jobTitle: info.job_title,
+              companyName: company.name,
+              status,
+              feedback: candidate_feedback ? String(candidate_feedback).trim() : '',
+            });
+          }
+        } catch {}
+      }
+    });
+  }
 
   res.json({ ok: true, updated });
 });
 
 router.get('/talents', talentsLimiter, async (req, res) => {
+  const company = await getMyCompany(req.user.id);
+  if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
+  const contactUnlocked = Boolean(company.is_verified);
+
   const { q = '', zone = '', min_exp = '', max_salary = '', availability = '', has_cv = '' } = req.query;
   const where = ["u.role = 'candidate'", 'cp.profile_visibility = 1'];
   const params = [];
@@ -692,13 +887,27 @@ router.get('/talents', talentsLimiter, async (req, res) => {
   );
 
   const talents = rows.map((r) => ({
-    ...r,
+    id: r.id,
+    full_name: r.full_name,
+    email: contactUnlocked ? r.email : '',
+    phone: contactUnlocked ? r.phone : '',
+    headline: r.headline,
+    summary: r.summary,
+    zone: r.zone,
+    desired_salary: r.desired_salary,
+    salary_currency: r.salary_currency,
+    availability: r.availability,
+    experience_years: r.experience_years,
     skills: safeJsonParse(r.skills, []),
     experiences: safeJsonParse(r.experiences, []),
     education: safeJsonParse(r.education, []),
+    has_cv: Boolean(r.cv_filename),
+    cv_filename: contactUnlocked ? r.cv_filename : '',
+    cv_original_name: contactUnlocked ? r.cv_original_name : '',
+    contact_locked: !contactUnlocked,
   }));
 
-  res.json({ talents });
+  res.json({ talents, talents_contact_unlocked: contactUnlocked });
 });
 
 router.get('/billing', async (req, res) => {

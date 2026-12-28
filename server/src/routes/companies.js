@@ -1,7 +1,9 @@
 const express = require('express');
+const path = require('path');
 const { db } = require('../db');
 const { authenticateOptional, requireAuth, requireRole } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
+const { readCompanyLogoFile } = require('../utils/storage');
 const { formatJobRow } = require('./jobs');
 
 const router = express.Router();
@@ -12,10 +14,25 @@ const reviewLimiter = createRateLimiter({
   message: 'Demasiadas evaluaciones enviadas en poco tiempo. Intenta más tarde.',
 });
 
+router.get('/logos/:filename', async (req, res) => {
+  const safeName = path.basename(req.params.filename);
+  if (!/^logo_company_\d+_\d+\.(png|jpg|webp)$/.test(safeName)) {
+    return res.status(400).json({ error: 'Nombre de logo inválido.' });
+  }
+  const file = await readCompanyLogoFile(safeName);
+  if (!file) {
+    return res.status(404).json({ error: 'Logo no encontrado.' });
+  }
+  res.setHeader('Content-Type', file.mimeType || 'image/png');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  return res.send(file.buffer);
+});
+
 router.get('/', async (_req, res) => {
   const rows = await db.queryAll(
     `SELECT c.id, c.name, c.rif, c.sector, c.size, c.zone, c.address, c.website,
-            c.whatsapp, c.description, c.logo_color, c.is_verified, c.created_at,
+            c.whatsapp, c.description, c.logo_color, c.logo_filename, c.is_verified, c.created_at,
             (SELECT COUNT(*) FROM jobs j WHERE j.company_id = c.id AND j.status = 'active') as active_jobs_count,
             (SELECT AVG(r.rating) FROM company_reviews r WHERE r.company_id = c.id) as avg_rating,
             (SELECT COUNT(*) FROM company_reviews r WHERE r.company_id = c.id) as reviews_count
@@ -38,7 +55,7 @@ router.get('/:id', authenticateOptional, async (req, res) => {
   const companyId = Number(req.params.id);
   const company = await db.queryOne(
     `SELECT c.id, c.name, c.rif, c.sector, c.size, c.zone, c.address, c.website,
-            c.whatsapp, c.description, c.logo_color, c.is_verified, c.created_at,
+            c.whatsapp, c.description, c.logo_color, c.logo_filename, c.is_verified, c.created_at,
             (SELECT AVG(r.rating) FROM company_reviews r WHERE r.company_id = c.id) as avg_rating,
             (SELECT COUNT(*) FROM company_reviews r WHERE r.company_id = c.id) as reviews_count
      FROM companies c
@@ -56,6 +73,7 @@ router.get('/:id', authenticateOptional, async (req, res) => {
             c.sector as company_sector,
             c.zone as company_zone,
             c.logo_color as company_logo_color,
+            c.logo_filename as company_logo_filename,
             c.is_verified as company_verified,
             c.whatsapp as company_whatsapp,
             (SELECT COUNT(*) FROM applications a WHERE a.job_id = j.id) as applicants_count

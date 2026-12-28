@@ -6,6 +6,7 @@ export interface User {
   role: UserRole;
   full_name: string;
   phone: string;
+  email_verified?: boolean;
 }
 
 export interface Company {
@@ -21,6 +22,7 @@ export interface Company {
   whatsapp?: string;
   description?: string;
   logo_color: string;
+  logo_filename?: string;
   is_verified: boolean;
   job_credits?: number;
   plan_name?: string;

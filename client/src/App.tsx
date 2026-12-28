@@ -3,6 +3,7 @@ import { MessageCircle, ShieldCheck } from 'lucide-react';
 import { BrowserRouter, Link, Route, Routes } from 'react-router-dom';
 import AuthModal from './components/AuthModal';
 import BrandLogo from './components/BrandLogo';
+import EmailVerificationBanner from './components/EmailVerificationBanner';
 import Navbar from './components/Navbar';
 import { BRAND, getOfficialWhatsappUrl } from './config/brand';
 import { AuthProvider } from './context/AuthContext';
@@ -31,6 +32,7 @@ export default function App() {
       <BrowserRouter>
         <div className="min-h-screen flex flex-col">
           <Navbar />
+          <EmailVerificationBanner />
           <div className="flex-1">
             <Suspense fallback={<PageLoader />}>
               <Routes>

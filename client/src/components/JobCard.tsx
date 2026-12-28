@@ -8,7 +8,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { Job } from '../types';
-import { formatSalary, getInitials, timeAgoEs } from '../utils/format';
+import CompanyAvatar from './CompanyAvatar';
+import { formatSalary, timeAgoEs } from '../utils/format';
 
 interface JobCardProps {
   job: Job;
@@ -84,12 +85,12 @@ export default function JobCard({ job, selected, onSelect, onToggleSave }: JobCa
 
       {/* Title & Company */}
       <div className="flex items-start gap-3">
-        <div
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-white font-bold text-sm shadow-2xs"
-          style={{ backgroundColor: job.company.logo_color || '#0d3878' }}
-        >
-          {getInitials(job.company.name)}
-        </div>
+        <CompanyAvatar
+          name={job.company.name}
+          logoColor={job.company.logo_color}
+          logoFilename={job.company.logo_filename}
+          className="h-11 w-11 rounded-xl text-sm"
+        />
         <div className="min-w-0 flex-1">
           <h3 className="font-display text-base font-bold text-slate-900 group-hover:text-[#0052cc] leading-snug line-clamp-2">
             {job.title}

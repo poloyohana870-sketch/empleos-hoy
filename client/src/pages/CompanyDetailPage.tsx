@@ -13,7 +13,8 @@ import {
 import { apiRequest } from '../api';
 import { useAuth } from '../context/AuthContext';
 import { Company, CompanyReview, Job } from '../types';
-import { formatSalary, getInitials, timeAgoEs } from '../utils/format';
+import CompanyAvatar from '../components/CompanyAvatar';
+import { formatSalary, timeAgoEs } from '../utils/format';
 
 function safeHttpUrl(url?: string): string | null {
   if (!url) return null;
@@ -107,12 +108,12 @@ export default function CompanyDetailPage() {
       <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-4">
-            <div
-              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-white font-extrabold text-xl"
-              style={{ backgroundColor: company.logo_color || '#0d3878' }}
-            >
-              {getInitials(company.name)}
-            </div>
+            <CompanyAvatar
+              name={company.name}
+              logoColor={company.logo_color}
+              logoFilename={company.logo_filename}
+              className="h-16 w-16 rounded-2xl text-xl"
+            />
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="font-display text-2xl font-extrabold text-slate-900">

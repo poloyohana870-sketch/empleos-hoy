@@ -79,6 +79,7 @@ function createRunner(pgClient = null) {
           'job_reports',
           'payment_orders',
           'password_resets',
+          'email_verifications',
         ]);
         const hasReturning = /\breturning\b/i.test(pgSql);
         const hasDoNothing = /\bon\s+conflict\b/i.test(pgSql);
@@ -149,6 +150,7 @@ async function initSchema() {
       phone TEXT DEFAULT '',
       is_blocked INTEGER DEFAULT 0,
       token_version INTEGER DEFAULT 0,
+      email_verified INTEGER DEFAULT 1,
       created_at ${nowDefault}
     )`,
     `CREATE TABLE IF NOT EXISTS candidate_profiles (
@@ -183,6 +185,7 @@ async function initSchema() {
       whatsapp TEXT DEFAULT '',
       description TEXT DEFAULT '',
       logo_color TEXT DEFAULT '#0d3878',
+      logo_filename TEXT DEFAULT '',
       is_verified INTEGER DEFAULT 0,
       free_trial_until TEXT DEFAULT '',
       created_at ${nowDefault}
@@ -284,6 +287,13 @@ async function initSchema() {
       content_base64 TEXT NOT NULL,
       updated_at ${nowDefault}
     )`,
+    `CREATE TABLE IF NOT EXISTS company_logo_files (
+      company_id INTEGER PRIMARY KEY REFERENCES companies(id) ON DELETE CASCADE,
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      content_base64 TEXT NOT NULL,
+      updated_at ${nowDefault}
+    )`,
     `CREATE TABLE IF NOT EXISTS platform_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -302,6 +312,15 @@ async function initSchema() {
       approved_at TEXT
     )`,
     `CREATE TABLE IF NOT EXISTS password_resets (
+      id ${idCol},
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      used INTEGER DEFAULT 0,
+      failed_attempts INTEGER DEFAULT 0,
+      created_at ${nowDefault}
+    )`,
+    `CREATE TABLE IF NOT EXISTS email_verifications (
       id ${idCol},
       user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       code TEXT NOT NULL,
@@ -329,8 +348,10 @@ async function initSchema() {
     ['companies', 'job_credits', 'INTEGER DEFAULT 0'],
     ['companies', 'plan_name', "TEXT DEFAULT 'Estándar'"],
     ['companies', 'free_trial_until', "TEXT DEFAULT ''"],
+    ['companies', 'logo_filename', "TEXT DEFAULT ''"],
     ['users', 'is_blocked', 'INTEGER DEFAULT 0'],
     ['users', 'token_version', 'INTEGER DEFAULT 0'],
+    ['users', 'email_verified', 'INTEGER DEFAULT 1'],
     ['applications', 'hired_at', 'TEXT'],
     ['applications', 'candidate_confirmed_hire', 'INTEGER DEFAULT 0'],
     ['password_resets', 'failed_attempts', 'INTEGER DEFAULT 0'],
@@ -357,6 +378,7 @@ async function initSchema() {
     'CREATE INDEX IF NOT EXISTS idx_saved_jobs_cand ON saved_jobs (candidate_id, job_id)',
     'CREATE INDEX IF NOT EXISTS idx_payment_orders_company ON payment_orders (company_id, status)',
     'CREATE INDEX IF NOT EXISTS idx_password_resets_user ON password_resets (user_id, used)',
+    'CREATE INDEX IF NOT EXISTS idx_email_verifications_user ON email_verifications (user_id, used)',
   ];
   for (const idxSql of indexes) {
     if (isPostgres) {

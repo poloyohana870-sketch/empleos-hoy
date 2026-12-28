@@ -169,9 +169,119 @@ async function deleteCvFile(userId, filename) {
   await db.execute('DELETE FROM cv_files WHERE user_id = ?', [userId]);
 }
 
+function getLogoR2Key(filename) {
+  return `logos/${path.basename(filename)}`;
+}
+
+async function saveCompanyLogoFile({ companyId, filename, mimeType, buffer, previousFilename }) {
+  const safeMime = mimeType || 'image/png';
+  const now = nowIso();
+
+  if (isR2Configured()) {
+    const client = getR2Client();
+    await client.send(
+      new PutObjectCommand({
+        Bucket: getBucket(),
+        Key: getLogoR2Key(filename),
+        Body: buffer,
+        ContentType: safeMime,
+      })
+    );
+
+    if (previousFilename && previousFilename !== filename) {
+      await client
+        .send(
+          new DeleteObjectCommand({
+            Bucket: getBucket(),
+            Key: getLogoR2Key(previousFilename),
+          })
+        )
+        .catch(() => {});
+    }
+
+    await db.execute('DELETE FROM company_logo_files WHERE company_id = ?', [companyId]);
+    return 'cloudflare-r2';
+  }
+
+  const base64 = buffer.toString('base64');
+  const existing = await db.queryOne('SELECT company_id FROM company_logo_files WHERE company_id = ?', [
+    companyId,
+  ]);
+  if (existing) {
+    await db.execute(
+      'UPDATE company_logo_files SET filename = ?, mime_type = ?, content_base64 = ?, updated_at = ? WHERE company_id = ?',
+      [filename, safeMime, base64, now, companyId]
+    );
+  } else {
+    await db.execute(
+      'INSERT INTO company_logo_files (company_id, filename, mime_type, content_base64, updated_at) VALUES (?, ?, ?, ?, ?)',
+      [companyId, filename, safeMime, base64, now]
+    );
+  }
+  return 'database';
+}
+
+async function readCompanyLogoFile(filename) {
+  const safeName = path.basename(filename);
+
+  if (isR2Configured()) {
+    try {
+      const client = getR2Client();
+      const obj = await client.send(
+        new GetObjectCommand({
+          Bucket: getBucket(),
+          Key: getLogoR2Key(safeName),
+        })
+      );
+      if (obj.Body) {
+        const buffer = await streamToBuffer(obj.Body);
+        return {
+          mimeType: obj.ContentType || 'image/png',
+          buffer,
+        };
+      }
+    } catch {
+      // Fallback to DB if object predates R2
+    }
+  }
+
+  const dbFile = await db.queryOne(
+    'SELECT mime_type, content_base64 FROM company_logo_files WHERE filename = ?',
+    [safeName]
+  );
+  if (dbFile && dbFile.content_base64) {
+    return {
+      mimeType: dbFile.mime_type || 'image/png',
+      buffer: Buffer.from(dbFile.content_base64, 'base64'),
+    };
+  }
+
+  return null;
+}
+
+async function deleteCompanyLogoFile(companyId, filename) {
+  if (isR2Configured() && filename) {
+    try {
+      const client = getR2Client();
+      await client.send(
+        new DeleteObjectCommand({
+          Bucket: getBucket(),
+          Key: getLogoR2Key(filename),
+        })
+      );
+    } catch {
+      // ignore missing key
+    }
+  }
+  await db.execute('DELETE FROM company_logo_files WHERE company_id = ?', [companyId]);
+}
+
 module.exports = {
   isR2Configured,
   saveCvFile,
   readCvFile,
   deleteCvFile,
+  saveCompanyLogoFile,
+  readCompanyLogoFile,
+  deleteCompanyLogoFile,
 };
