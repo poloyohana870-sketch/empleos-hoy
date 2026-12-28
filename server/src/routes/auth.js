@@ -1,9 +1,9 @@
 const express = require('express');
 const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
 const { db, nowIso } = require('../db');
 const { signToken, requireAuth } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
+const { hashPassword, verifyPassword, needsRehash } = require('../utils/password');
 const {
   sendPasswordResetEmail,
   sendEmailVerificationEmail,
@@ -70,7 +70,7 @@ router.post('/register', registerLimiter, async (req, res) => {
     return res.status(400).json({ error: 'El nombre de la empresa es obligatorio.' });
   }
 
-  const passwordHash = bcrypt.hashSync(password, 10);
+  const passwordHash = await hashPassword(password);
 
   try {
     const userId = await db.transaction(async (tx) => {
@@ -156,13 +156,22 @@ router.post('/login', loginLimiter, async (req, res) => {
 
   const normalizedEmail = String(email).trim().toLowerCase();
   const user = await db.queryOne('SELECT * FROM users WHERE email = ?', [normalizedEmail]);
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+  if (!user || !(await verifyPassword(password, user.password_hash))) {
     return res.status(401).json({ error: 'Correo o contraseña incorrectos.' });
   }
   if (user.is_blocked) {
     return res.status(403).json({
       error: 'Tu cuenta está suspendida temporalmente. Contáctanos por WhatsApp para asistencia.',
     });
+  }
+
+  // Opportunistically upgrade legacy bcrypt hashes to non-blocking native scrypt
+  if (needsRehash(user.password_hash)) {
+    hashPassword(password)
+      .then((newHash) =>
+        db.execute('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, user.id])
+      )
+      .catch(() => {});
   }
 
   const safeUser = {
@@ -318,11 +327,11 @@ router.post('/change-password', requireAuth, async (req, res) => {
     'SELECT id, email, role, full_name, password_hash, token_version FROM users WHERE id = ?',
     [req.user.id]
   );
-  if (!user || !bcrypt.compareSync(current_password, user.password_hash)) {
+  if (!user || !(await verifyPassword(current_password, user.password_hash))) {
     return res.status(401).json({ error: 'La contraseña actual es incorrecta.' });
   }
 
-  const newHash = bcrypt.hashSync(String(new_password), 10);
+  const newHash = await hashPassword(String(new_password));
   const nextVersion = Number(user.token_version || 0) + 1;
   await db.execute('UPDATE users SET password_hash = ?, token_version = ? WHERE id = ?', [
     newHash,
@@ -438,7 +447,7 @@ router.post('/reset-password', resetLimiter, async (req, res) => {
     return res.status(400).json({ error: 'El código es incorrecto o ya expiró.' });
   }
 
-  const newHash = bcrypt.hashSync(String(new_password), 10);
+  const newHash = await hashPassword(String(new_password));
   await db.transaction(async (tx) => {
     await tx.execute(
       'UPDATE users SET password_hash = ?, token_version = COALESCE(token_version, 0) + 1 WHERE id = ?',
