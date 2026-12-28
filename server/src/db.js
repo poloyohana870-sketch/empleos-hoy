@@ -13,6 +13,7 @@ const isPostgres =
 
 let sqliteDb = null;
 let pgPool = null;
+let activeSqlitePath = null;
 
 if (isPostgres) {
   const { Pool } = require('pg');
@@ -28,6 +29,7 @@ if (isPostgres) {
 } else {
   const { DatabaseSync } = require('node:sqlite');
   const dbPath = process.env.DB_PATH || path.join(dataDir, 'empleos_hoy.db');
+  activeSqlitePath = dbPath;
   // Migrate legacy database filename if present
   const legacyPath = path.join(dataDir, 'empleos_guanare.db');
   if (!fs.existsSync(dbPath) && fs.existsSync(legacyPath) && !process.env.DB_PATH) {
@@ -401,10 +403,24 @@ function nowIso() {
   return new Date().toISOString();
 }
 
+async function getDatabaseSizeBytes() {
+  if (isPostgres) {
+    const row = await baseRunner.queryOne(
+      'SELECT pg_database_size(current_database()) AS size_bytes'
+    );
+    return Number(row?.size_bytes || 0);
+  }
+  if (activeSqlitePath && fs.existsSync(activeSqlitePath)) {
+    return Number(fs.statSync(activeSqlitePath).size || 0);
+  }
+  return 0;
+}
+
 module.exports = {
   db,
   initSchema,
   uploadsDir,
   safeJsonParse,
   nowIso,
+  getDatabaseSizeBytes,
 };

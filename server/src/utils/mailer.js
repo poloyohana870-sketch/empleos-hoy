@@ -142,6 +142,14 @@ function recordNotificationSent() {
   notifQuota.count += 1;
 }
 
+function getNotificationQuotaStatus() {
+  const today = new Date().toISOString().slice(0, 10);
+  if (notifQuota.day !== today) {
+    return { day: today, sent: 0, limit: DEFAULT_MAX_NOTIF_PER_DAY };
+  }
+  return { day: notifQuota.day, sent: notifQuota.count, limit: DEFAULT_MAX_NOTIF_PER_DAY };
+}
+
 function buildEmailLayout({ title, bodyHtml, ctaLabel, ctaUrl }) {
   const safeTitle = escapeHtml(title);
   const safeCtaLabel = escapeHtml(ctaLabel || 'Abrir Empleos Hoy');
@@ -318,6 +326,7 @@ async function sendJobAlertMatchEmail({ to, fullName, job }) {
 module.exports = {
   getEmailDriver,
   isSmtpConfigured,
+  getNotificationQuotaStatus,
   sendPasswordResetEmail,
   sendEmailVerificationEmail,
   sendApplicationStatusEmail,

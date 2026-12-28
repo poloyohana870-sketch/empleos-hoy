@@ -1,8 +1,10 @@
 const express = require('express');
 const crypto = require('crypto');
-const { db, nowIso } = require('../db');
+const { db, nowIso, getDatabaseSizeBytes } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { getBillingSettings, saveBillingSettings } = require('../utils/billing');
+const { isR2Configured } = require('../utils/storage');
+const { getEmailDriver, getNotificationQuotaStatus } = require('../utils/mailer');
 
 const router = express.Router();
 
@@ -327,6 +329,80 @@ router.patch('/jobs/:id/status', async (req, res) => {
     jobId,
   ]);
   res.json({ ok: true, status: nextStatus, is_featured: Boolean(nextFeatured) });
+});
+
+router.get('/system-status', async (_req, res) => {
+  try {
+    const [
+      dbSizeBytes,
+      usersRow,
+      companiesRow,
+      jobsRow,
+      appsRow,
+      messagesRow,
+      reviewsRow,
+      cvUploadedRow,
+      logosUploadedRow,
+      cvDbFallbackRow,
+      logoDbFallbackRow,
+    ] = await Promise.all([
+      getDatabaseSizeBytes(),
+      db.queryOne('SELECT COUNT(*) as c FROM users'),
+      db.queryOne('SELECT COUNT(*) as c FROM companies'),
+      db.queryOne('SELECT COUNT(*) as c FROM jobs'),
+      db.queryOne('SELECT COUNT(*) as c FROM applications'),
+      db.queryOne('SELECT COUNT(*) as c FROM application_messages'),
+      db.queryOne('SELECT COUNT(*) as c FROM company_reviews'),
+      db.queryOne("SELECT COUNT(*) as c FROM candidate_profiles WHERE cv_filename != ''"),
+      db.queryOne("SELECT COUNT(*) as c FROM companies WHERE logo_filename != ''"),
+      db.queryOne('SELECT COUNT(*) as c FROM cv_files'),
+      db.queryOne('SELECT COUNT(*) as c FROM company_logo_files'),
+    ]);
+
+    const quotaMb = Math.max(1, Number(process.env.DB_QUOTA_MB || 512));
+    const dbSizeMb = Number((dbSizeBytes / (1024 * 1024)).toFixed(2));
+    const dbPercent = Math.min(100, Number(((dbSizeMb / quotaMb) * 100).toFixed(2)));
+    const mem = process.memoryUsage();
+
+    res.json({
+      checked_at: nowIso(),
+      database: {
+        engine: db.isPostgres ? 'postgresql' : 'sqlite',
+        size_bytes: dbSizeBytes,
+        size_mb: dbSizeMb,
+        quota_mb: quotaMb,
+        percent_used: dbPercent,
+        status: dbPercent >= 85 ? 'critical' : dbPercent >= 65 ? 'warning' : 'ok',
+      },
+      storage: {
+        driver: isR2Configured() ? 'cloudflare-r2' : 'database',
+        cv_count: Number(cvUploadedRow?.c || 0),
+        logo_count: Number(logosUploadedRow?.c || 0),
+        cv_db_fallback_rows: Number(cvDbFallbackRow?.c || 0),
+        logo_db_fallback_rows: Number(logoDbFallbackRow?.c || 0),
+        r2_free_gb: 10,
+      },
+      email: {
+        driver: getEmailDriver(),
+        notifications_today: getNotificationQuotaStatus(),
+      },
+      counts: {
+        users: Number(usersRow?.c || 0),
+        companies: Number(companiesRow?.c || 0),
+        jobs: Number(jobsRow?.c || 0),
+        applications: Number(appsRow?.c || 0),
+        messages: Number(messagesRow?.c || 0),
+        reviews: Number(reviewsRow?.c || 0),
+      },
+      server: {
+        uptime_seconds: Math.round(process.uptime()),
+        rss_mb: Math.round(mem.rss / (1024 * 1024)),
+      },
+    });
+  } catch (err) {
+    console.error('Error consultando system-status:', err.message);
+    res.status(500).json({ error: 'No se pudo consultar el estado del sistema.' });
+  }
 });
 
 router.patch('/reports/:id', async (req, res) => {
