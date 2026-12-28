@@ -12,6 +12,7 @@ import {
   ExternalLink,
   Flag,
   HardDrive,
+  Image,
   KeyRound,
   Mail,
   Megaphone,
@@ -23,9 +24,11 @@ import {
   Sparkles,
   Trash2,
   Unlock,
+  Upload,
   Users,
 } from 'lucide-react';
 import { apiRequest } from '../api';
+import BrandLogo, { notifyBrandLogoUpdated } from '../components/BrandLogo';
 import { useAuth } from '../context/AuthContext';
 import { timeAgoEs } from '../utils/format';
 
@@ -47,6 +50,11 @@ export default function AdminDashboard() {
   const [generatedCodeInfo, setGeneratedCodeInfo] = useState<string>('');
   const [systemStatus, setSystemStatus] = useState<any>(null);
   const [systemLoading, setSystemLoading] = useState(false);
+  const [siteLogoFilename, setSiteLogoFilename] = useState('');
+  const [siteLogoMode, setSiteLogoMode] = useState<'icon' | 'full'>('icon');
+  const [brandLogoBusy, setBrandLogoBusy] = useState(false);
+  const [brandLogoMsg, setBrandLogoMsg] = useState('');
+  const [brandLogoError, setBrandLogoError] = useState('');
 
   const [billingForm, setBillingForm] = useState({
     require_payment_per_job: false,
@@ -73,6 +81,8 @@ export default function AdminDashboard() {
           announcement_banner: '',
           ...res.billing_settings,
         });
+        setSiteLogoFilename(res.billing_settings.site_logo_filename || '');
+        setSiteLogoMode(res.billing_settings.site_logo_mode === 'full' ? 'full' : 'icon');
       }
     } finally {
       setLoading(false);
@@ -91,6 +101,69 @@ export default function AdminDashboard() {
       setSystemStatus(res);
     } finally {
       setSystemLoading(false);
+    }
+  };
+
+  const handleUploadBrandLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setBrandLogoError('');
+    setBrandLogoMsg('');
+    setBrandLogoBusy(true);
+    try {
+      const formData = new FormData();
+      formData.append('logo', file);
+      formData.append('mode', siteLogoMode);
+      const res = await apiRequest<{ site_logo_filename: string; site_logo_mode: 'icon' | 'full' }>(
+        '/api/admin/brand-logo',
+        { method: 'POST', body: formData }
+      );
+      setSiteLogoFilename(res.site_logo_filename);
+      setSiteLogoMode(res.site_logo_mode);
+      notifyBrandLogoUpdated({ filename: res.site_logo_filename, mode: res.site_logo_mode });
+      setBrandLogoMsg('Logo de Empleos Hoy actualizado en todo el sitio.');
+      if (tab === 'system') loadSystemStatus();
+    } catch (err: any) {
+      setBrandLogoError(err.message || 'No se pudo subir el logo.');
+    } finally {
+      setBrandLogoBusy(false);
+    }
+  };
+
+  const handleChangeBrandLogoMode = async (nextMode: 'icon' | 'full') => {
+    setBrandLogoError('');
+    setBrandLogoMsg('');
+    setBrandLogoBusy(true);
+    try {
+      await apiRequest('/api/admin/brand-logo/mode', {
+        method: 'PATCH',
+        body: JSON.stringify({ mode: nextMode }),
+      });
+      setSiteLogoMode(nextMode);
+      notifyBrandLogoUpdated({ filename: siteLogoFilename, mode: nextMode });
+      setBrandLogoMsg('Modo de visualización actualizado.');
+    } catch (err: any) {
+      setBrandLogoError(err.message || 'No se pudo cambiar el modo.');
+    } finally {
+      setBrandLogoBusy(false);
+    }
+  };
+
+  const handleResetBrandLogo = async () => {
+    setBrandLogoError('');
+    setBrandLogoMsg('');
+    setBrandLogoBusy(true);
+    try {
+      await apiRequest('/api/admin/brand-logo', { method: 'DELETE' });
+      setSiteLogoFilename('');
+      notifyBrandLogoUpdated({ filename: '', mode: siteLogoMode });
+      setBrandLogoMsg('Se restauró el logo original de Empleos Hoy.');
+      if (tab === 'system') loadSystemStatus();
+    } catch (err: any) {
+      setBrandLogoError(err.message || 'No se pudo restaurar el logo.');
+    } finally {
+      setBrandLogoBusy(false);
     }
   };
 
@@ -322,7 +395,7 @@ export default function AdminDashboard() {
                 label: `Soporte y Claves (${data.password_resets?.length || 0})`,
               },
               { id: 'reports', label: `Reportes (${data.reports.length})` },
-              { id: 'system', label: 'Sistema y BD' },
+              { id: 'system', label: 'Marca y Sistema' },
             ].map((t) => (
               <button
                 key={t.id}
@@ -1139,9 +1212,104 @@ export default function AdminDashboard() {
             </div>
           )}
 
-          {/* TAB: SYSTEM & DATABASE MONITOR */}
+          {/* TAB: BRAND LOGO & SYSTEM MONITOR */}
           {tab === 'system' && (
             <div className="space-y-5">
+              {/* Seasonal / Custom Brand Logo Card */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-3">
+                  <div>
+                    <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">
+                      <Image className="h-5 w-5 text-[#ff5a00]" />
+                      Logo de Empleos Hoy (Temporadas / Festividades)
+                    </h2>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Cambia el logo del portal para fechas especiales (Navidad, Carnaval, Día de
+                      la Mujer, aniversario) y vuelve al original con un clic.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <label className="cursor-pointer inline-flex items-center gap-1.5 rounded-xl bg-[#ff5a00] hover:bg-[#e55100] px-4 py-2 text-xs font-bold text-white transition">
+                      <Upload className="h-4 w-4" />
+                      {brandLogoBusy
+                        ? 'Procesando...'
+                        : siteLogoFilename
+                        ? 'Cambiar logo'
+                        : 'Subir logo'}
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        disabled={brandLogoBusy}
+                        onChange={handleUploadBrandLogo}
+                      />
+                    </label>
+                    {siteLogoFilename && (
+                      <button
+                        type="button"
+                        disabled={brandLogoBusy}
+                        onClick={handleResetBrandLogo}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-3.5 py-2 text-xs font-bold text-slate-700 transition"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 text-rose-600" />
+                        Volver al original
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 flex items-center justify-between gap-3">
+                    <span className="text-[11px] font-bold text-slate-500">Vista barra superior</span>
+                    <BrandLogo />
+                  </div>
+                  <div className="rounded-xl border border-blue-900 bg-[#0b254d] p-4 flex items-center justify-between gap-3">
+                    <span className="text-[11px] font-bold text-blue-200">Vista pie de página</span>
+                    <BrandLogo light />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold text-slate-700">Modo:</span>
+                    <button
+                      type="button"
+                      disabled={brandLogoBusy}
+                      onClick={() => handleChangeBrandLogoMode('icon')}
+                      className={`rounded-lg px-3 py-1.5 font-bold border transition ${
+                        siteLogoMode === 'icon'
+                          ? 'bg-[#0d3878] text-white border-[#0d3878]'
+                          : 'bg-white text-slate-600 border-slate-300'
+                      }`}
+                    >
+                      Solo ícono (con texto “empleoshoy”)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={brandLogoBusy}
+                      onClick={() => handleChangeBrandLogoMode('full')}
+                      className={`rounded-lg px-3 py-1.5 font-bold border transition ${
+                        siteLogoMode === 'full'
+                          ? 'bg-[#0d3878] text-white border-[#0d3878]'
+                          : 'bg-white text-slate-600 border-slate-300'
+                      }`}
+                    >
+                      Logo completo horizontal
+                    </button>
+                  </div>
+                  <span className="text-[11px] text-slate-400">
+                    PNG, JPG o WebP • Máx. 2 MB • Guardado en Cloudflare R2
+                  </span>
+                </div>
+
+                {brandLogoMsg && (
+                  <p className="text-xs font-bold text-emerald-700">{brandLogoMsg}</p>
+                )}
+                {brandLogoError && (
+                  <p className="text-xs font-bold text-rose-600">{brandLogoError}</p>
+                )}
+              </div>
+
               <div className="rounded-2xl border border-slate-200 bg-white p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display font-bold text-base text-slate-900 flex items-center gap-2">

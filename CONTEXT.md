@@ -326,4 +326,11 @@ Orden de prioridad de `getEmailDriver()`:
   - `server/src/db.js`: helper `getDatabaseSizeBytes()` (`pg_database_size(current_database())` en PostgreSQL / `fs.statSync` en SQLite).
   - `server/src/utils/mailer.js`: exporta `getNotificationQuotaStatus()`.
   - `server/src/routes/admin.js`: nuevo `GET /api/admin/system-status` (aislado de `/overview`, devuelve tamaño real de BD vs `DB_QUOTA_MB` ref. `512 MB`, conteos de registros/CVs/logos, copias legacy, cuota diaria de correos y RAM/uptime del servidor).
-  - `client/src/pages/AdminDashboard.tsx`: nueva pestaña **Sistema y BD** con barras de progreso, alertas visuales (`Saludable`/`Atención`/`Llenándose`), conteos y enlaces directos a Neon y Cloudflare R2.
+  - `client/src/pages/AdminDashboard.tsx`: nueva pestaña **Marca y Sistema** (antes **Sistema y BD**) con barras de progreso, alertas visuales (`Saludable`/`Atención`/`Llenándose`), conteos y enlaces directos a Neon y Cloudflare R2.
+- **2026-12-28 (Logo estacional / personalizable de Empleos Hoy):**
+  - `server/src/db.js`: tabla `site_assets` (respaldo en BD cuando no hay R2).
+  - `server/src/utils/storage.js`: `saveBrandLogoFile`, `readBrandLogoFile`, `deleteBrandLogoFile` (prefijo `brand/<filename>` en Cloudflare R2).
+  - `server/src/utils/billing.js`: claves `site_logo_filename` y `site_logo_mode` (`icon` | `full`) en `platform_settings`.
+  - `server/src/routes/jobs.js`: `invalidateMetaCache()`, campos `site_logo_filename`/`site_logo_mode` en `GET /api/jobs/meta` y ruta pública `GET /api/jobs/brand/logo/:filename` (PNG/JPG/WebP, `nosniff`, `immutable`).
+  - `server/src/routes/admin.js`: `POST /api/admin/brand-logo` (máx. 2 MB, firma mágica PNG/JPG/WebP sin SVG), `PATCH /api/admin/brand-logo/mode`, `DELETE /api/admin/brand-logo` (invalida `metaCache` al instante).
+  - `client/src/components/BrandLogo.tsx` + `client/src/pages/AdminDashboard.tsx`: actualización instantánea vía evento `eh-brand-logo-updated`, vista previa en barra superior y footer, selector de modo (`icon` vs `full`) y botón **Volver al original**.

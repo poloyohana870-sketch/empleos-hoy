@@ -296,6 +296,13 @@ async function initSchema() {
       content_base64 TEXT NOT NULL,
       updated_at ${nowDefault}
     )`,
+    `CREATE TABLE IF NOT EXISTS site_assets (
+      asset_key TEXT PRIMARY KEY,
+      filename TEXT NOT NULL,
+      mime_type TEXT NOT NULL,
+      content_base64 TEXT NOT NULL,
+      updated_at ${nowDefault}
+    )`,
     `CREATE TABLE IF NOT EXISTS platform_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

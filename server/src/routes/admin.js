@@ -1,10 +1,50 @@
 const express = require('express');
 const crypto = require('crypto');
+const multer = require('multer');
 const { db, nowIso, getDatabaseSizeBytes } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { getBillingSettings, saveBillingSettings } = require('../utils/billing');
-const { isR2Configured } = require('../utils/storage');
+const {
+  isR2Configured,
+  saveBrandLogoFile,
+  deleteBrandLogoFile,
+} = require('../utils/storage');
 const { getEmailDriver, getNotificationQuotaStatus } = require('../utils/mailer');
+const { invalidateMetaCache } = require('./jobs');
+
+const brandLogoUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 2 * 1024 * 1024 },
+});
+
+function detectBrandImageType(buffer) {
+  if (!buffer || buffer.length < 12) return null;
+  if (buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+    return { mime: 'image/png', ext: '.png' };
+  }
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: '.jpg' };
+  }
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { mime: 'image/webp', ext: '.webp' };
+  }
+  return null;
+}
+
+async function setPlatformSetting(key, value) {
+  const existing = await db.queryOne('SELECT key FROM platform_settings WHERE key = ?', [key]);
+  if (existing) {
+    await db.execute('UPDATE platform_settings SET value = ? WHERE key = ?', [String(value), key]);
+  } else {
+    await db.execute('INSERT INTO platform_settings (key, value) VALUES (?, ?)', [
+      key,
+      String(value),
+    ]);
+  }
+}
 
 const router = express.Router();
 
@@ -199,7 +239,63 @@ router.post('/users/:id/reset-code', async (req, res) => {
 
 router.put('/billing/settings', async (req, res) => {
   const updated = await saveBillingSettings(req.body || {});
+  invalidateMetaCache();
   res.json({ billing_settings: updated });
+});
+
+router.post('/brand-logo', (req, res) => {
+  brandLogoUpload.single('logo')(req, res, async (err) => {
+    if (err) {
+      return res.status(400).json({ error: err.message || 'El logo no debe superar 2 MB.' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'Selecciona una imagen PNG, JPG o WebP.' });
+    }
+    const imgType = detectBrandImageType(req.file.buffer);
+    if (!imgType) {
+      return res
+        .status(400)
+        .json({ error: 'Formato inválido. Sube una imagen PNG, JPG o WebP (no SVG).' });
+    }
+
+    try {
+      const settings = await getBillingSettings();
+      const storedName = `site_logo_${Date.now()}${imgType.ext}`;
+      const mode = req.body?.mode === 'full' ? 'full' : settings.site_logo_mode || 'icon';
+      const storageDriver = await saveBrandLogoFile({
+        filename: storedName,
+        mimeType: imgType.mime,
+        buffer: req.file.buffer,
+        previousFilename: settings.site_logo_filename || '',
+      });
+      await setPlatformSetting('site_logo_filename', storedName);
+      await setPlatformSetting('site_logo_mode', mode);
+      invalidateMetaCache();
+      return res.json({
+        site_logo_filename: storedName,
+        site_logo_mode: mode,
+        storage: storageDriver,
+      });
+    } catch (uploadErr) {
+      console.error('Error al guardar logo de Empleos Hoy:', uploadErr);
+      return res.status(500).json({ error: 'No se pudo guardar el logo de la marca.' });
+    }
+  });
+});
+
+router.patch('/brand-logo/mode', async (req, res) => {
+  const mode = req.body?.mode === 'full' ? 'full' : 'icon';
+  await setPlatformSetting('site_logo_mode', mode);
+  invalidateMetaCache();
+  res.json({ ok: true, site_logo_mode: mode });
+});
+
+router.delete('/brand-logo', async (_req, res) => {
+  const settings = await getBillingSettings();
+  await deleteBrandLogoFile(settings.site_logo_filename || '');
+  await setPlatformSetting('site_logo_filename', '');
+  invalidateMetaCache();
+  res.json({ ok: true, site_logo_filename: '' });
 });
 
 router.patch('/billing/orders/:orderId', async (req, res) => {

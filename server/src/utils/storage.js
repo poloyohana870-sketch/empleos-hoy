@@ -276,6 +276,113 @@ async function deleteCompanyLogoFile(companyId, filename) {
   await db.execute('DELETE FROM company_logo_files WHERE company_id = ?', [companyId]);
 }
 
+function getBrandR2Key(filename) {
+  return `brand/${path.basename(filename)}`;
+}
+
+async function saveBrandLogoFile({ filename, mimeType, buffer, previousFilename }) {
+  const safeMime = mimeType || 'image/png';
+  const now = nowIso();
+
+  if (isR2Configured()) {
+    const client = getR2Client();
+    await client.send(
+      new PutObjectCommand({
+        Bucket: getBucket(),
+        Key: getBrandR2Key(filename),
+        Body: buffer,
+        ContentType: safeMime,
+      })
+    );
+
+    if (previousFilename && previousFilename !== filename) {
+      await client
+        .send(
+          new DeleteObjectCommand({
+            Bucket: getBucket(),
+            Key: getBrandR2Key(previousFilename),
+          })
+        )
+        .catch(() => {});
+    }
+
+    await db.execute("DELETE FROM site_assets WHERE asset_key = 'site_logo'");
+    return 'cloudflare-r2';
+  }
+
+  const base64 = buffer.toString('base64');
+  const existing = await db.queryOne(
+    "SELECT asset_key FROM site_assets WHERE asset_key = 'site_logo'"
+  );
+  if (existing) {
+    await db.execute(
+      "UPDATE site_assets SET filename = ?, mime_type = ?, content_base64 = ?, updated_at = ? WHERE asset_key = 'site_logo'",
+      [filename, safeMime, base64, now]
+    );
+  } else {
+    await db.execute(
+      "INSERT INTO site_assets (asset_key, filename, mime_type, content_base64, updated_at) VALUES ('site_logo', ?, ?, ?, ?)",
+      [filename, safeMime, base64, now]
+    );
+  }
+  return 'database';
+}
+
+async function readBrandLogoFile(filename) {
+  const safeName = path.basename(filename);
+
+  if (isR2Configured()) {
+    try {
+      const client = getR2Client();
+      const obj = await client.send(
+        new GetObjectCommand({
+          Bucket: getBucket(),
+          Key: getBrandR2Key(safeName),
+        })
+      );
+      if (obj.Body) {
+        const buffer = await streamToBuffer(obj.Body);
+        return {
+          mimeType: obj.ContentType || 'image/png',
+          buffer,
+        };
+      }
+    } catch {
+      // Fallback to DB if object predates R2
+    }
+  }
+
+  const dbFile = await db.queryOne(
+    "SELECT mime_type, content_base64 FROM site_assets WHERE asset_key = 'site_logo' AND filename = ?",
+    [safeName]
+  );
+  if (dbFile && dbFile.content_base64) {
+    return {
+      mimeType: dbFile.mime_type || 'image/png',
+      buffer: Buffer.from(dbFile.content_base64, 'base64'),
+    };
+  }
+
+  return null;
+}
+
+async function deleteBrandLogoFile(filename) {
+  if (isR2Configured() && filename) {
+    try {
+      const client = getR2Client();
+      await client.send(
+        new DeleteObjectCommand({
+          Bucket: getBucket(),
+          Key: getBrandR2Key(filename),
+        })
+      );
+    } catch {
+      // ignore missing key
+    }
+  }
+  await db.execute("DELETE FROM site_assets WHERE asset_key = 'site_logo'");
+}
+
 module.exports = {
   isR2Configured,
   saveCvFile,
@@ -284,4 +391,7 @@ module.exports = {
   saveCompanyLogoFile,
   readCompanyLogoFile,
   deleteCompanyLogoFile,
+  saveBrandLogoFile,
+  readBrandLogoFile,
+  deleteBrandLogoFile,
 };

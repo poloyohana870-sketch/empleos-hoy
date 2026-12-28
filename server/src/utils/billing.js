@@ -9,6 +9,8 @@ const DEFAULT_SETTINGS = {
     'Pago Móvil: 0412-1548785 • Actualiza tus datos bancarios en Admin → Cobros y Planes | Binance Pay / Zelle / Efectivo en Guanare: coordina por WhatsApp.',
   billing_whatsapp: '584121548785',
   announcement_banner: '',
+  site_logo_filename: '',
+  site_logo_mode: 'icon',
 };
 
 async function getBillingSettings() {
@@ -25,6 +27,8 @@ async function getBillingSettings() {
     payment_instructions: map.payment_instructions ?? DEFAULT_SETTINGS.payment_instructions,
     billing_whatsapp: map.billing_whatsapp ?? DEFAULT_SETTINGS.billing_whatsapp,
     announcement_banner: map.announcement_banner ?? DEFAULT_SETTINGS.announcement_banner,
+    site_logo_filename: map.site_logo_filename ?? DEFAULT_SETTINGS.site_logo_filename,
+    site_logo_mode: map.site_logo_mode === 'full' ? 'full' : 'icon',
   };
 }
 
@@ -37,11 +41,16 @@ async function saveBillingSettings(updates) {
     'payment_instructions',
     'billing_whatsapp',
     'announcement_banner',
+    'site_logo_mode',
   ];
 
   for (const key of allowed) {
     if (updates[key] === undefined) continue;
-    const val = key === 'require_payment_per_job' ? (updates[key] ? 'true' : 'false') : String(updates[key]);
+    let val =
+      key === 'require_payment_per_job' ? (updates[key] ? 'true' : 'false') : String(updates[key]);
+    if (key === 'site_logo_mode') {
+      val = val === 'full' ? 'full' : 'icon';
+    }
     const existing = await db.queryOne('SELECT key FROM platform_settings WHERE key = ?', [key]);
     if (existing) {
       await db.execute('UPDATE platform_settings SET value = ? WHERE key = ?', [val, key]);

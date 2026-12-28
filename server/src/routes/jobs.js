@@ -1,9 +1,11 @@
 const express = require('express');
+const path = require('path');
 const { db, safeJsonParse } = require('../db');
 const { authenticateOptional, requireAuth, requireRole } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
 const { computeMatchScore } = require('../utils/matching');
 const { getBillingSettings } = require('../utils/billing');
+const { readBrandLogoFile } = require('../utils/storage');
 
 const router = express.Router();
 
@@ -228,6 +230,25 @@ router.get('/salaries', async (req, res) => {
 
 let metaCache = { data: null, expiresAt: 0 };
 
+function invalidateMetaCache() {
+  metaCache = { data: null, expiresAt: 0 };
+}
+
+router.get('/brand/logo/:filename', async (req, res) => {
+  const safeName = path.basename(req.params.filename);
+  if (!/^site_logo_\d+\.(png|jpg|webp)$/.test(safeName)) {
+    return res.status(400).json({ error: 'Nombre de logo inválido.' });
+  }
+  const file = await readBrandLogoFile(safeName);
+  if (!file) {
+    return res.status(404).json({ error: 'Logo no encontrado.' });
+  }
+  res.setHeader('Content-Type', file.mimeType || 'image/png');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'public, max-age=604800, immutable');
+  return res.send(file.buffer);
+});
+
 router.get('/meta', async (_req, res) => {
   if (metaCache.data && Date.now() < metaCache.expiresAt) {
     return res.json(metaCache.data);
@@ -261,6 +282,8 @@ router.get('/meta', async (_req, res) => {
     categories: CATEGORIES,
     zones: ZONES,
     announcement_banner: settings.announcement_banner || '',
+    site_logo_filename: settings.site_logo_filename || '',
+    site_logo_mode: settings.site_logo_mode === 'full' ? 'full' : 'icon',
     stats: {
       active_jobs: Number(totalJobsRow.c),
       companies: Number(totalCompaniesRow.c),
@@ -564,4 +587,5 @@ module.exports = {
   CATEGORIES,
   ZONES,
   formatJobRow,
+  invalidateMetaCache,
 };
