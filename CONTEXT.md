@@ -69,7 +69,8 @@ empleos-guanare/
 │       ├── config/
 │       │   └── brand.ts       # Marca, colores, WhatsApp oficial (VITE_OFFICIAL_WHATSAPP)
 │       ├── context/
-│       │   └── AuthContext.tsx # Estado de sesión, modal Auth y /api/auth/me
+│       │   ├── AuthContext.tsx    # Estado de sesión, modal Auth y /api/auth/me
+│       │   └── CatalogContext.tsx # Catálogos globales (categories/zones), stats y banner desde /api/jobs/meta
 │       ├── components/
 │       │   ├── Navbar.tsx     # Navegación, menú de cuenta, cambio de clave y polling de mensajes (15s)
 │       │   ├── BrandLogo.tsx
@@ -78,7 +79,9 @@ empleos-guanare/
 │       │   ├── AuthModal.tsx  # Login, registro y recuperación de contraseña
 │       │   ├── JobCard.tsx
 │       │   ├── JobDetailPanel.tsx
-│       │   └── ChatDrawer.tsx # Mensajería interna candidato <-> empresa
+│       │   ├── ChatDrawer.tsx # Mensajería interna candidato <-> empresa
+│       │   ├── admin/         # Pestañas modularizadas de AdminDashboard + PaginationBar
+│       │   └── company/       # Pestañas y modal modularizados de CompanyDashboard
 │       ├── pages/
 │       │   ├── HomePage.tsx           # Carga eager (ruta /)
 │       │   ├── JobDetailPage.tsx      # Lazy (/empleos/:id — enlace compartible con OG dinámico)
@@ -86,11 +89,11 @@ empleos-guanare/
 │       │   ├── CompaniesPage.tsx      # Lazy (/empresas)
 │       │   ├── CompanyDetailPage.tsx  # Lazy (/empresas/:id)
 │       │   ├── CandidateDashboard.tsx # Lazy (/candidato)
-│       │   ├── CompanyDashboard.tsx   # Lazy (/empresa)
-│       │   ├── AdminDashboard.tsx     # Lazy (/admin)
+│       │   ├── CompanyDashboard.tsx   # Lazy (/empresa) — orquestador (~871 líneas)
+│       │   ├── AdminDashboard.tsx     # Lazy (/admin) — orquestador (~534 líneas)
 │       │   └── LegalPage.tsx          # Lazy (/seguridad, /privacidad, /terminos)
 │       └── utils/
-│           ├── format.ts              # Fechas, salarios, estados, CATEGORIES, ZONES
+│           ├── format.ts              # Fechas, salarios y estados (sin CATEGORIES/ZONES duplicados)
 │           └── pdfCvGenerator.ts      # Import dinámico de jspdf (code-split)
 └── server/                    # Backend Express 4 (CommonJS)
     ├── package.json
@@ -173,7 +176,7 @@ empleos-guanare/
 | `/api/candidate` | `candidate` | `GET/PUT /profile`, `POST/DELETE /cv` (PDF max 5 MB), `GET /applications`, `POST /applications/:appId/confirm-hire`, `GET /saved`, `GET/POST/DELETE /alerts` |
 | `/api/company` | `company` *(excepto `/cvs/:filename`)* | `GET /cvs/:filename` (auth: candidato dueño, `company` o `admin`), `GET/PUT /profile`, `GET/POST /jobs`, `PUT/DELETE /jobs/:id`, `POST /jobs/:id/close`, `GET /jobs/:id/applications`, `GET/PATCH /applications/:appId`, `POST /applications/bulk`, `GET /talents`, `GET /billing`, `POST /billing/orders`, `PATCH /billing/orders/:orderId` |
 | `/api/companies` | Público / `candidate` | `GET /`, `GET /:id`, `POST /:id/reviews` (`candidate`) |
-| `/api/admin` | `admin` | `GET /overview`, `POST /users/:id/reset-code`, `PATCH /users/:id/block`, `PUT /billing/settings`, `PATCH /billing/orders/:orderId`, `POST /companies/:id/credits`, `POST /companies/:id/free-trial`, `PATCH /companies/:id/verify`, `PATCH/DELETE /jobs/:id`, `PATCH /reports/:id` |
+| `/api/admin` | `admin` | `GET /overview` (paginado por sección con `limit`, `*_page`, `users_q`; `billing_stats` por SQL agregado), `GET /system-status`, `POST /brand-logo`, `PATCH /brand-logo/mode`, `DELETE /brand-logo`, `POST /users/:id/reset-code`, `PATCH /users/:id/block`, `PUT /billing/settings`, `PATCH /billing/orders/:orderId`, `POST /companies/:id/credits`, `POST /companies/:id/free-trial`, `PATCH /companies/:id/verify`, `PATCH/DELETE /jobs/:id`, `PATCH /reports/:id` |
 | `/api/messages` | Autenticado (dueños o `admin`) | `GET /unread/count`, `GET /:applicationId` (marca como leídos del rol opuesto), `POST /:applicationId` |
 
 ---
@@ -261,7 +264,7 @@ Orden de prioridad de `getEmailDriver()`:
 2. **Migraciones idempotentes:** Nunca borrar ni renombrar columnas usadas en producción; usar siempre la lista `migrations` en `initSchema()` (`ADD COLUMN IF NOT EXISTS` en PG / `PRAGMA table_info` en SQLite).
 3. **No romper `client/dist` ni caché:** Mantener `immutable` solo en `/assets` y `no-cache` en `index.html`.
 4. **No cambiar `eg_auth_token` en `client/src/api.ts`:** Cerraría la sesión de todos los usuarios activos.
-5. **Sincronización de catálogos:** `CATEGORIES` y `ZONES` están duplicados en `server/src/routes/jobs.js` y `client/src/utils/format.ts`. Si se agrega o cambia una categoría/zona, actualizar **ambos** archivos.
+5. **Fuente única de catálogos:** `CATEGORIES` y `ZONES` viven únicamente en `server/src/routes/jobs.js` y el frontend los consume desde `GET /api/jobs/meta` a través de `CatalogContext.tsx` (que mantiene listas mínimas solo como respaldo inicial/offline). Si se agrega o cambia una categoría/zona, actualizar el backend (y opcionalmente el fallback inicial en `CatalogContext.tsx`).
 6. **Compatibilidad de `/api/health`:** No eliminar ni cambiar las claves `status`, `database`, `storage`, `email` (se usan para monitoreo y verificación de despliegues).
 7. **Orden de middlewares en `server/src/routes/company.js`:** `GET /cvs/:filename` está declarado **antes** de `router.use(requireAuth, requireRole('company'))` para permitir que un candidato descargue su propio CV. No moverlo debajo sin ajustar el frontend y las rutas.
 8. **Respaldo triple de lectura en `storage.js`:** Mantener la caída `R2 -> cv_files -> disco` para no romper CVs previos a la migración a R2.
@@ -271,7 +274,6 @@ Orden de prioridad de `getEmailDriver()`:
 ### Observaciones técnicas detectadas (mejoras futuras opcionales, aún NO modificadas)
 - **Límite de `rateLimit.js`:** Es en memoria por proceso (adecuado para 1 instancia en Render Free; si se escala horizontalmente a múltiples instancias, migrar a Redis/store compartido).
 - **Cuentas demo en `seed.js`:** Revisar/rotar credenciales de demo (`candidato@empleoshoy.com`, `empresa@empleoshoy.com`, `admin@empleoshoy.com`) antes del lanzamiento público masivo.
-- **Duplicación `CATEGORIES` / `ZONES`:** Eventualmente el frontend puede leerlas únicamente de `GET /api/jobs/meta`.
 
 ---
 
@@ -340,3 +342,8 @@ Orden de prioridad de `getEmailDriver()`:
   - `server/src/routes/auth.js`: migrados registro, login, cambio y restablecimiento de contraseña a `hashPassword`/`verifyPassword` (eliminando el bloqueo del event loop detectado en la simulación de estrés de 90 días: 0/340 errores, 1.68 MB BD, RAM 71→96 MB).
 - **2026-12-28 (Soporte Mailjet HTTPS API v3.1):**
   - `server/src/utils/mailer.js` + `.env.example`: agregado driver `mailjet` (`MAILJET_API_KEY`, `MAILJET_SECRET_KEY`, `MAILJET_SENDER_EMAIL`) con prioridad superior a `gmail-script` (de modo que al añadir las variables en Render se activa automáticamente y al quitarlas vuelve a `gmail-script` sin tocar código).
+- **2026-12-28 (Refactor arquitectónico — modularización, paginación admin y catálogos unificados):**
+  - **Modularización frontend:** `client/src/pages/AdminDashboard.tsx` (de 1.527 → **534 líneas**) dividido en 8 componentes en `client/src/components/admin/` (`PaginationBar`, `AdminBillingTab`, `AdminHiresTab`, `AdminCompaniesTab`, `AdminJobsTab`, `AdminUsersTab`, `AdminReportsTab`, `AdminSystemTab`); `client/src/pages/CompanyDashboard.tsx` (de 2.301 → **871 líneas**) dividido en 7 componentes en `client/src/components/company/` (`CompanyJobsTab`, `CompanyJobFormTab`, `CompanyAtsTab`, `CompanyTalentsTab`, `CompanyBillingTab`, `CompanyProfileTab`, `CompanyClosureModal`).
+  - **Paginación en `GET /api/admin/overview`:** `server/src/routes/admin.js` ahora acepta `limit` (defecto `50`, acotado `1..200`), `page`, paginación independiente por sección (`hires_page`, `companies_page`, `jobs_page`, `reports_page`, `orders_page`, `consumption_page`, `users_page`) y búsqueda server-side `users_q` (`LIKE` → `ILIKE` en PG); `billing_stats` se calcula con agregados SQL exactos (`SUM(CASE WHEN ...)`) independientes de la página, `password_resets` queda limitado a `100` y la respuesta conserva todas las claves previas añadiendo `pagination`.
+  - **Fuente única de `CATEGORIES` y `ZONES`:** creado `client/src/context/CatalogContext.tsx` (`CatalogProvider`, `useCatalog()`), envuelto en `client/src/App.tsx`, eliminado `CATEGORIES`/`ZONES` de `client/src/utils/format.ts`, y actualizados `AuthModal.tsx`, `CandidateDashboard.tsx`, `CompanyDashboard.tsx`, `HomePage.tsx` (eliminando fetch duplicado de `/api/jobs/meta`) y `SalariesPage.tsx`.
+  - **Validación local:** `node --check server/src/routes/admin.js` OK, `npm --prefix client run build` (`tsc && vite build`) OK sin errores, y prueba smoke aislada con SQLite aprobada (`401`/`403`/default `limit=50`/paginación sin solapamiento/`billing_stats` exactos/`users_q`/clamp `999→200`).

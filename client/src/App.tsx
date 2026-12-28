@@ -7,6 +7,7 @@ import EmailVerificationBanner from './components/EmailVerificationBanner';
 import Navbar from './components/Navbar';
 import { BRAND, getOfficialWhatsappUrl } from './config/brand';
 import { AuthProvider } from './context/AuthContext';
+import { CatalogProvider } from './context/CatalogContext';
 import HomePage from './pages/HomePage';
 
 const SalariesPage = lazy(() => import('./pages/SalariesPage'));
@@ -29,7 +30,8 @@ function PageLoader() {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
+      <CatalogProvider>
+        <BrowserRouter>
         <div className="min-h-screen flex flex-col">
           <Navbar />
           <EmailVerificationBanner />
@@ -94,6 +96,7 @@ export default function App() {
           <AuthModal />
         </div>
       </BrowserRouter>
+      </CatalogProvider>
     </AuthProvider>
   );
 }

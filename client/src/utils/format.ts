@@ -88,28 +88,3 @@ export const APPLICATION_STATUS_META: Record<
     description: 'La empresa continuó con otros perfiles en esta ocasión.',
   },
 };
-
-export const CATEGORIES = [
-  'Comercio y Ventas',
-  'Agroindustria y Campo',
-  'Administración y Contabilidad',
-  'Atención al Cliente y Call Center',
-  'Logística, Transporte y Almacén',
-  'Salud y Farmacia',
-  'Tecnología e Informática',
-  'Educación y Docencia',
-  'Gastronomía, Turismo y Hotelería',
-  'Construcción, Mantenimiento y Oficios',
-];
-
-export const ZONES = [
-  'Centro de Guanare',
-  'Mesa de Cavacas',
-  'Los Cortijos',
-  'La Colonia',
-  'Barrio Cementerio / El Progreso',
-  'Zona Industrial de Guanare',
-  'Biscucuy / Sucre',
-  'Acarigua / Araure',
-  'Remoto (Venezuela)',
-];

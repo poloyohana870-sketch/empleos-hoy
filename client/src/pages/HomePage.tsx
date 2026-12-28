@@ -18,11 +18,17 @@ import { apiRequest } from '../api';
 import JobCard from '../components/JobCard';
 import JobDetailPanel from '../components/JobDetailPanel';
 import { useAuth } from '../context/AuthContext';
+import { useCatalog } from '../context/CatalogContext';
 import { Job } from '../types';
-import { CATEGORIES, ZONES } from '../utils/format';
 
 export default function HomePage() {
   const { user, loading: authLoading, openAuthModal } = useAuth();
+  const {
+    categories: CATEGORIES,
+    zones: ZONES,
+    stats,
+    announcementBanner,
+  } = useCatalog();
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [q, setQ] = useState(searchParams.get('q') || '');
@@ -46,21 +52,7 @@ export default function HomePage() {
   const [loading, setLoading] = useState(true);
   const [selectedJob, setSelectedJob] = useState<Job | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
-  const [stats, setStats] = useState({ active_jobs: 0, companies: 0, candidates: 0 });
-  const [announcementBanner, setAnnouncementBanner] = useState('');
   const [alertSavedMsg, setAlertSavedMsg] = useState('');
-
-  useEffect(() => {
-    apiRequest<{
-      announcement_banner?: string;
-      stats: { active_jobs: number; companies: number; candidates: number };
-    }>('/api/jobs/meta')
-      .then((d) => {
-        setStats(d.stats);
-        setAnnouncementBanner(d.announcement_banner || '');
-      })
-      .catch(() => {});
-  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {

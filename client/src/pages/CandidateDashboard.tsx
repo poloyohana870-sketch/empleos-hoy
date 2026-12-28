@@ -18,6 +18,7 @@ import {
 import { apiRequest, getToken } from '../api';
 import ChatDrawer from '../components/ChatDrawer';
 import { useAuth } from '../context/AuthContext';
+import { useCatalog } from '../context/CatalogContext';
 import {
   CandidateApplication,
   CandidateProfile,
@@ -28,8 +29,6 @@ import {
 } from '../types';
 import {
   APPLICATION_STATUS_META,
-  CATEGORIES,
-  ZONES,
   formatSalary,
   timeAgoEs,
 } from '../utils/format';
@@ -37,6 +36,7 @@ import { generateCandidatePdf } from '../utils/pdfCvGenerator';
 
 export default function CandidateDashboard() {
   const { user, openAuthModal } = useAuth();
+  const { categories: CATEGORIES, zones: ZONES } = useCatalog();
   const [searchParams, setSearchParams] = useSearchParams();
   const initialTab = (searchParams.get('tab') as any) || 'cv';
   const [tab, setTab] = useState<'cv' | 'postulaciones' | 'guardados' | 'alertas'>(initialTab);

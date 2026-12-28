@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { BarChart3, Briefcase, DollarSign, MapPin, TrendingUp } from 'lucide-react';
 import { apiRequest } from '../api';
-import { CATEGORIES, ZONES } from '../utils/format';
+import { useCatalog } from '../context/CatalogContext';
 
 interface SalaryData {
   overall: {
@@ -43,6 +43,7 @@ interface SalaryData {
 }
 
 export default function SalariesPage() {
+  const { categories: CATEGORIES, zones: ZONES } = useCatalog();
   const [category, setCategory] = useState('');
   const [zone, setZone] = useState('');
   const [data, setData] = useState<SalaryData | null>(null);

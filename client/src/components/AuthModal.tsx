@@ -3,11 +3,12 @@ import { Building2, KeyRound, MessageCircle, User, X } from 'lucide-react';
 import { apiRequest } from '../api';
 import { getOfficialWhatsappUrl } from '../config/brand';
 import { useAuth } from '../context/AuthContext';
-import { CATEGORIES, ZONES } from '../utils/format';
+import { useCatalog } from '../context/CatalogContext';
 
 export default function AuthModal() {
   const { authModalOpen, authModalMode, authModalRole, closeAuthModal, login, register } =
     useAuth();
+  const { categories: CATEGORIES, zones: ZONES } = useCatalog();
 
   const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(authModalMode);
   const [role, setRole] = useState<'candidate' | 'company'>(authModalRole);
