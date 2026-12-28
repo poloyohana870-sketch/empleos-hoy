@@ -223,11 +223,12 @@ empleos-guanare/
 ## 7. Correo Transaccional (`server/src/utils/mailer.js`)
 
 Orden de prioridad de `getEmailDriver()`:
-1. **`gmail-script`** (`GMAIL_WEBHOOK_URL` + `GMAIL_WEBHOOK_SECRET`) — **ACTIVO en producción**. Envía `POST` JSON (`{ secret, to, subject, text, html, fromName }`) con `fetch` nativo (sigue redirección `302` de Apps Script). Espera JSON con `{ status: 'ok' }` o `{ status: 'error', message }`.
-2. `brevo` (`BREVO_API_KEY` + `BREVO_SENDER_EMAIL`).
-3. `resend` (`RESEND_API_KEY` + opcional `RESEND_FROM`).
-4. `smtp` (`SMTP_HOST` + `SMTP_USER` + `SMTP_PASS`) — *bloqueado en Render Free (puertos 25/465/587)*.
-5. `manual-whatsapp` (respaldo si no hay ningún proveedor configurado).
+1. **`mailjet`** (`MAILJET_API_KEY` + `MAILJET_SECRET_KEY` + `MAILJET_SENDER_EMAIL`) — HTTPS API v3.1 (`https://api.mailjet.com/v3.1/send`, Basic Auth), 200 correos/día gratis.
+2. **`gmail-script`** (`GMAIL_WEBHOOK_URL` + `GMAIL_WEBHOOK_SECRET`) — respaldo/activo si no hay variables `MAILJET_*`. Envía `POST` JSON (`{ secret, to, subject, text, html, fromName }`) con `fetch` nativo (sigue redirección `302` de Apps Script). Espera JSON con `{ status: 'ok' }` o `{ status: 'error', message }`.
+3. `brevo` (`BREVO_API_KEY` + `BREVO_SENDER_EMAIL`).
+4. `resend` (`RESEND_API_KEY` + opcional `RESEND_FROM`).
+5. `smtp` (`SMTP_HOST` + `SMTP_USER` + `SMTP_PASS`) — *bloqueado en Render Free (puertos 25/465/587)*.
+6. `manual-whatsapp` (respaldo si no hay ningún proveedor configurado).
 
 > Si alguna vez se actualiza el código del Google Apps Script, debe publicarse como **Aplicación web** con **Ejecutar como: Yo** y **Quién tiene acceso: Cualquier usuario** (*Anyone*) y **Nueva versión**; de lo contrario Google responde `401 Unauthorized`.
 
@@ -337,3 +338,5 @@ Orden de prioridad de `getEmailDriver()`:
 - **2026-12-28 (Rendimiento — hashing nativo no bloqueante `crypto.scrypt`):**
   - `server/src/utils/password.js`: helper `hashPassword`, `verifyPassword` y `needsRehash` usando `crypto.scrypt` nativo (C++ threadpool de libuv, sin dependencias extra, `timingSafeEqual`), manteniendo compatibilidad retroactiva total con hashes `bcrypt` existentes y actualizándolos de forma transparente al iniciar sesión.
   - `server/src/routes/auth.js`: migrados registro, login, cambio y restablecimiento de contraseña a `hashPassword`/`verifyPassword` (eliminando el bloqueo del event loop detectado en la simulación de estrés de 90 días: 0/340 errores, 1.68 MB BD, RAM 71→96 MB).
+- **2026-12-28 (Soporte Mailjet HTTPS API v3.1):**
+  - `server/src/utils/mailer.js` + `.env.example`: agregado driver `mailjet` (`MAILJET_API_KEY`, `MAILJET_SECRET_KEY`, `MAILJET_SENDER_EMAIL`) con prioridad superior a `gmail-script` (de modo que al añadir las variables en Render se activa automáticamente y al quitarlas vuelve a `gmail-script` sin tocar código).

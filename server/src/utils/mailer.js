@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 
 function getEmailDriver() {
+  if (process.env.MAILJET_API_KEY && process.env.MAILJET_SECRET_KEY) return 'mailjet';
   if (process.env.GMAIL_WEBHOOK_URL) return 'gmail-script';
   if (process.env.BREVO_API_KEY) return 'brevo';
   if (process.env.RESEND_API_KEY) return 'resend';
@@ -37,6 +38,55 @@ function buildResetEmailContent({ fullName, code }) {
       </div>
     `;
   return { subject, text, html };
+}
+
+async function sendViaMailjet({ to, fullName, subject, text, html }) {
+  const apiKey = (process.env.MAILJET_API_KEY || '').trim();
+  const secretKey = (process.env.MAILJET_SECRET_KEY || '').trim();
+  const senderEmail = (
+    process.env.MAILJET_SENDER_EMAIL ||
+    process.env.BREVO_SENDER_EMAIL ||
+    process.env.SMTP_USER ||
+    ''
+  ).trim();
+  if (!senderEmail) {
+    throw new Error('Falta MAILJET_SENDER_EMAIL en las variables de entorno.');
+  }
+
+  const auth = Buffer.from(`${apiKey}:${secretKey}`).toString('base64');
+  const res = await fetch('https://api.mailjet.com/v3.1/send', {
+    method: 'POST',
+    headers: {
+      Authorization: `Basic ${auth}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      Messages: [
+        {
+          From: {
+            Email: senderEmail,
+            Name: process.env.EMAIL_FROM_NAME || 'Empleos Hoy',
+          },
+          To: [{ Email: to, Name: fullName || to }],
+          Subject: subject,
+          TextPart: text,
+          HTMLPart: html,
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    const errBody = await res.text();
+    throw new Error(`Mailjet error (${res.status}): ${errBody}`);
+  }
+  const data = await res.json().catch(() => ({}));
+  const firstMsg = data?.Messages?.[0];
+  if (firstMsg && firstMsg.Status === 'error') {
+    const errMsg = firstMsg.Errors?.[0]?.ErrorMessage || 'Error enviando correo con Mailjet.';
+    throw new Error(errMsg);
+  }
+  return { sent: true, driver: 'mailjet' };
 }
 
 async function sendViaBrevo({ to, fullName, subject, text, html }) {
@@ -180,6 +230,9 @@ async function dispatchEmail({ to, fullName = '', subject, text, html }) {
   }
   const content = { subject, text, html };
 
+  if (driver === 'mailjet') {
+    return sendViaMailjet({ to, fullName, ...content });
+  }
   if (driver === 'gmail-script') {
     return sendViaGmailWebhook({ to, ...content });
   }
