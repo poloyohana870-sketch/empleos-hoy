@@ -93,8 +93,9 @@ empleos-guanare/
 │       │   ├── AdminDashboard.tsx     # Lazy (/admin) — orquestador (~534 líneas)
 │       │   └── LegalPage.tsx          # Lazy (/seguridad, /privacidad, /terminos)
 │       └── utils/
-│           ├── format.ts              # Fechas, salarios y estados (sin CATEGORIES/ZONES duplicados)
-│           └── pdfCvGenerator.ts      # Import dinámico de jspdf (code-split)
+│           ├── format.ts                # Fechas, salarios y estados (sin CATEGORIES/ZONES duplicados)
+│           ├── pdfCvGenerator.ts        # Import dinámico de jspdf (code-split)
+│           └── shortlistPdfGenerator.ts # Generador PDF de terna de candidatos (import dinámico jspdf, modo completo o ciego)
 └── server/                    # Backend Express 4 (CommonJS)
     ├── package.json
     └── src/
@@ -176,7 +177,7 @@ empleos-guanare/
 | `/api/candidate` | `candidate` | `GET/PUT /profile`, `POST/DELETE /cv` (PDF max 5 MB), `GET /applications`, `POST /applications/:appId/confirm-hire`, `GET /saved`, `GET/POST/DELETE /alerts` |
 | `/api/company` | `company` *(excepto `/cvs/:filename`)* | `GET /cvs/:filename` (auth: candidato dueño, `company` o `admin`), `GET/PUT /profile`, `GET/POST /jobs`, `PUT/DELETE /jobs/:id`, `POST /jobs/:id/close`, `GET /jobs/:id/applications`, `GET/PATCH /applications/:appId`, `POST /applications/bulk`, `GET /talents`, `GET /billing`, `POST /billing/orders`, `PATCH /billing/orders/:orderId` |
 | `/api/companies` | Público / `candidate` | `GET /`, `GET /:id`, `POST /:id/reviews` (`candidate`) |
-| `/api/admin` | `admin` | `GET /overview` (paginado por sección con `limit`, `*_page`, `users_q`; `billing_stats` por SQL agregado), `GET /system-status`, `POST /brand-logo`, `PATCH /brand-logo/mode`, `DELETE /brand-logo`, `POST /users/:id/reset-code`, `PATCH /users/:id/block`, `PUT /billing/settings`, `PATCH /billing/orders/:orderId`, `POST /companies/:id/credits`, `POST /companies/:id/free-trial`, `PATCH /companies/:id/verify`, `PATCH/DELETE /jobs/:id`, `PATCH /reports/:id` |
+| `/api/admin` | `admin` | `GET /overview` (paginado por sección con `limit`, `*_page`, `users_q`; `billing_stats` por SQL agregado), `GET /talents` (preselección paginada, `profile_visibility = 1` por defecto, ranking vía `computeMatchScore`), `GET /talents/jobs`, `GET /system-status`, `POST /brand-logo`, `PATCH /brand-logo/mode`, `DELETE /brand-logo`, `POST /users/:id/reset-code`, `PATCH /users/:id/block`, `PUT /billing/settings`, `PATCH /billing/orders/:orderId`, `POST /companies/:id/credits`, `POST /companies/:id/free-trial`, `PATCH /companies/:id/verify`, `PATCH/DELETE /jobs/:id`, `PATCH /reports/:id` |
 | `/api/messages` | Autenticado (dueños o `admin`) | `GET /unread/count`, `GET /:applicationId` (marca como leídos del rol opuesto), `POST /:applicationId` |
 
 ---
@@ -347,3 +348,9 @@ Orden de prioridad de `getEmailDriver()`:
   - **Paginación en `GET /api/admin/overview`:** `server/src/routes/admin.js` ahora acepta `limit` (defecto `50`, acotado `1..200`), `page`, paginación independiente por sección (`hires_page`, `companies_page`, `jobs_page`, `reports_page`, `orders_page`, `consumption_page`, `users_page`) y búsqueda server-side `users_q` (`LIKE` → `ILIKE` en PG); `billing_stats` se calcula con agregados SQL exactos (`SUM(CASE WHEN ...)`) independientes de la página, `password_resets` queda limitado a `100` y la respuesta conserva todas las claves previas añadiendo `pagination`.
   - **Fuente única de `CATEGORIES` y `ZONES`:** creado `client/src/context/CatalogContext.tsx` (`CatalogProvider`, `useCatalog()`), envuelto en `client/src/App.tsx`, eliminado `CATEGORIES`/`ZONES` de `client/src/utils/format.ts`, y actualizados `AuthModal.tsx`, `CandidateDashboard.tsx`, `CompanyDashboard.tsx`, `HomePage.tsx` (eliminando fetch duplicado de `/api/jobs/meta`) y `SalariesPage.tsx`.
   - **Validación local:** `node --check server/src/routes/admin.js` OK, `npm --prefix client run build` (`tsc && vite build`) OK sin errores, y prueba smoke aislada con SQLite aprobada (`401`/`403`/default `limit=50`/paginación sin solapamiento/`billing_stats` exactos/`users_q`/clamp `999→200`).
+- **2027-01-01 (Preselección y Terna de Candidatos en `/admin`):**
+  - `server/src/routes/admin.js`: nuevos `GET /api/admin/talents/jobs` y `GET /api/admin/talents` (protegidos por `admin`, paginados, compatibilidad SQLite/PostgreSQL). Por defecto filtran estrictamente `profile_visibility = 1` (reportando `private_hidden_count`); `include_private=1` marca explícitamente `is_public: false`. Soporta filtros (`q`, `zone`, `min_exp`, `max_salary`, `availability`, `has_cv`) y ranking automático de afinidad reutilizando `computeMatchScore` tanto por `job_id` como por perfil urgente personalizado (`target_title`, `target_skills`, `target_exp`, `target_zone`, `target_salary`, `target_modality`).
+  - `client/src/utils/shortlistPdfGenerator.ts`: generador ejecutivo de PDF de terna con import dinámico de `jspdf` (mantiene code-split), soportando modo completo (con nombre/teléfono/correo) o modo ciego (sin contacto directo).
+  - `client/src/components/admin/AdminTalentsTab.tsx` + `client/src/pages/AdminDashboard.tsx`: nueva pestaña **Preselección** con modos *Perfil urgente*, *Por vacante* y *Solo filtros*, acceso a CV PDF (`GET /api/company/cvs/:filename`), WhatsApp rápido para consultar disponibilidad, bloqueo de exportación para perfiles privados, barra de terna con **Copiar resumen para WhatsApp** y **Descargar PDF de Terna**.
+  - `client/src/pages/LegalPage.tsx`: actualizado texto de privacidad de `bcrypt` a `crypto.scrypt` para reflejar el hashing real en producción.
+  - **Validación local:** `node --check server/src/routes/admin.js` OK, `npm --prefix client run build` OK (`tsc && vite build`, `jspdf` en chunk lazy separado), y prueba smoke aislada aprobada (`401`/`403`/ranking custom `90%`/privacidad por defecto/`include_private=1` marcado `is_public: false`/`job_id` ranking `99%`/`404` vacante inexistente).

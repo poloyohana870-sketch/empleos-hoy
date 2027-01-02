@@ -149,7 +149,7 @@ export default function LegalPage({ kind }: { kind: LegalKind }) {
             <section className="space-y-2">
               <h2 className="font-display text-base font-bold text-slate-900">2. Cómo protegemos tus datos</h2>
               <ul className="list-disc pl-5 space-y-1.5">
-                <li>Las contraseñas se almacenan cifradas con <code>bcrypt</code> (nunca en texto plano).</li>
+                <li>Las contraseñas se almacenan cifradas con <code>crypto.scrypt</code> (nunca en texto plano).</li>
                 <li>Todas las comunicaciones viajan por HTTPS cifrado.</li>
                 <li>Los CVs marcados como <strong>privados</strong> solo son visibles para ti y las empresas a las que te postulaste.</li>
                 <li>No vendemos ni cedemos tus datos personales a terceros ajenos al proceso laboral.</li>

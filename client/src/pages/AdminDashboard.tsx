@@ -7,6 +7,7 @@ import AdminHiresTab from '../components/admin/AdminHiresTab';
 import AdminJobsTab from '../components/admin/AdminJobsTab';
 import AdminReportsTab from '../components/admin/AdminReportsTab';
 import AdminSystemTab from '../components/admin/AdminSystemTab';
+import AdminTalentsTab from '../components/admin/AdminTalentsTab';
 import AdminUsersTab from '../components/admin/AdminUsersTab';
 import { notifyBrandLogoUpdated } from '../components/BrandLogo';
 import { useAuth } from '../context/AuthContext';
@@ -24,7 +25,7 @@ export default function AdminDashboard() {
   const { user, openAuthModal } = useAuth();
   const [data, setData] = useState<any>(null);
   const [tab, setTab] = useState<
-    'billing' | 'hires' | 'companies' | 'jobs' | 'users' | 'reports' | 'system'
+    'billing' | 'talents' | 'hires' | 'companies' | 'jobs' | 'users' | 'reports' | 'system'
   >('billing');
   const [loading, setLoading] = useState(true);
   const [userSearch, setUserSearch] = useState('');
@@ -403,6 +404,10 @@ export default function AdminDashboard() {
                 label: `Cobros y Planes (${pMeta?.payment_orders?.total ?? data.payment_orders?.length ?? 0})`,
               },
               {
+                id: 'talents',
+                label: `Preselección (${data.stats?.candidates ?? 0})`,
+              },
+              {
                 id: 'hires',
                 label: `Contrataciones (${pMeta?.hires?.total ?? data.hires?.length ?? 0})`,
               },
@@ -454,6 +459,8 @@ export default function AdminDashboard() {
               whatsappUrl={whatsappUrl}
             />
           )}
+
+          {tab === 'talents' && <AdminTalentsTab />}
 
           {tab === 'hires' && (
             <AdminHiresTab

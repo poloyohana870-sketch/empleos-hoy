@@ -1,7 +1,7 @@
 const express = require('express');
 const crypto = require('crypto');
 const multer = require('multer');
-const { db, nowIso, getDatabaseSizeBytes } = require('../db');
+const { db, nowIso, getDatabaseSizeBytes, safeJsonParse } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { getBillingSettings, saveBillingSettings } = require('../utils/billing');
 const {
@@ -10,6 +10,7 @@ const {
   deleteBrandLogoFile,
 } = require('../utils/storage');
 const { getEmailDriver, getNotificationQuotaStatus } = require('../utils/mailer');
+const { computeMatchScore } = require('../utils/matching');
 const { invalidateMetaCache } = require('./jobs');
 
 const brandLogoUpload = multer({
@@ -614,6 +615,240 @@ router.get('/system-status', async (_req, res) => {
     console.error('Error consultando system-status:', err.message);
     res.status(500).json({ error: 'No se pudo consultar el estado del sistema.' });
   }
+});
+
+router.get('/talents/jobs', async (_req, res) => {
+  const rows = await db.queryAll(
+    `SELECT j.id, j.title, j.category, j.zone, j.modality, j.experience_level,
+            j.salary_min, j.salary_max, j.status, c.name as company_name, c.is_verified as company_verified
+     FROM jobs j
+     JOIN companies c ON c.id = j.company_id
+     ORDER BY CASE j.status WHEN 'active' THEN 0 ELSE 1 END, j.created_at DESC, j.id DESC
+     LIMIT 100`
+  );
+  res.json({
+    jobs: rows.map((r) => ({ ...r, company_verified: Boolean(r.company_verified) })),
+  });
+});
+
+router.get('/talents', async (req, res) => {
+  const limit = Math.min(100, Math.max(1, Math.floor(Number(req.query.limit) || 25)));
+  const page = parsePage(req.query.page, 1);
+  const q = String(req.query.q || '').trim();
+  const zone = String(req.query.zone || '').trim();
+  const minExp = Number(req.query.min_exp) || 0;
+  const maxSalary = Number(req.query.max_salary) || 0;
+  const availability = String(req.query.availability || '').trim();
+  const hasCv = req.query.has_cv === '1' || req.query.has_cv === 'true';
+  const includePrivate = req.query.include_private === '1' || req.query.include_private === 'true';
+  const sort = String(req.query.sort || 'auto').trim();
+
+  // Optional target job or custom urgent brief for compatibility ranking
+  const jobId = Number(req.query.job_id) || 0;
+  const targetTitle = String(req.query.target_title || '').trim();
+  const targetSkillsRaw = String(req.query.target_skills || '').trim();
+  const targetExp = String(req.query.target_exp || '').trim();
+  const targetZone = String(req.query.target_zone || '').trim();
+  const targetSalary = Number(req.query.target_salary) || 0;
+  const targetModality = String(req.query.target_modality || '').trim();
+
+  let targetJob = null;
+  let matchedTargetMeta = null;
+
+  if (jobId > 0) {
+    const jobRow = await db.queryOne(
+      `SELECT j.*, c.name as company_name
+       FROM jobs j
+       JOIN companies c ON c.id = j.company_id
+       WHERE j.id = ?`,
+      [jobId]
+    );
+    if (!jobRow) {
+      return res.status(404).json({ error: 'Vacante no encontrada.' });
+    }
+    targetJob = {
+      title: jobRow.title,
+      category: jobRow.category,
+      description: jobRow.description,
+      requirements: safeJsonParse(jobRow.requirements, []),
+      experience_level: jobRow.experience_level,
+      zone: jobRow.zone,
+      modality: jobRow.modality,
+      salary_min: Number(jobRow.salary_min) || 0,
+      salary_max: Number(jobRow.salary_max) || 0,
+    };
+    matchedTargetMeta = {
+      mode: 'job',
+      job_id: jobRow.id,
+      title: jobRow.title,
+      company_name: jobRow.company_name,
+      zone: jobRow.zone,
+      experience_level: jobRow.experience_level,
+    };
+  } else if (targetTitle || targetSkillsRaw) {
+    const skillList = targetSkillsRaw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    targetJob = {
+      title: targetTitle || skillList.join(' '),
+      category: '',
+      description: skillList.join(', '),
+      requirements: skillList,
+      experience_level: targetExp || '1-2 años',
+      zone: targetZone || zone,
+      modality: targetModality || 'Presencial',
+      salary_min: 0,
+      salary_max: targetSalary || maxSalary,
+    };
+    matchedTargetMeta = {
+      mode: 'custom',
+      title: targetTitle || 'Perfil urgente personalizado',
+      skills: skillList,
+      zone: targetJob.zone,
+      experience_level: targetJob.experience_level,
+    };
+  }
+
+  const where = ["u.role = 'candidate'", 'u.is_blocked = 0'];
+  const params = [];
+
+  if (!includePrivate) {
+    where.push('cp.profile_visibility = 1');
+  }
+  if (q) {
+    const term = `%${q}%`;
+    where.push('(u.full_name LIKE ? OR cp.headline LIKE ? OR cp.skills LIKE ? OR cp.summary LIKE ?)');
+    params.push(term, term, term, term);
+  }
+  if (zone) {
+    where.push('cp.zone LIKE ?');
+    params.push(`%${zone}%`);
+  }
+  if (minExp > 0) {
+    where.push('cp.experience_years >= ?');
+    params.push(minExp);
+  }
+  if (maxSalary > 0) {
+    where.push('(cp.desired_salary = 0 OR cp.desired_salary <= ?)');
+    params.push(maxSalary);
+  }
+  if (availability) {
+    where.push('cp.availability = ?');
+    params.push(availability);
+  }
+  if (hasCv) {
+    where.push("cp.cv_filename != ''");
+  }
+
+  const whereSql = where.join(' AND ');
+  const useMatchRanking = Boolean(targetJob) && (sort === 'auto' || sort === 'match');
+
+  const privateHiddenRow = await db.queryOne(
+    `SELECT COUNT(*) as c
+     FROM users u
+     JOIN candidate_profiles cp ON cp.user_id = u.id
+     WHERE u.role = 'candidate' AND u.is_blocked = 0 AND cp.profile_visibility = 0`
+  );
+  const privateHiddenCount = Number(privateHiddenRow?.c || 0);
+
+  let rows = [];
+  let total = 0;
+
+  if (useMatchRanking) {
+    // Score up to 500 matching profiles in memory so pagination stays ordered by compatibility
+    const allRows = await db.queryAll(
+      `SELECT u.id, u.full_name, u.email, u.phone, u.created_at,
+              cp.headline, cp.summary, cp.zone, cp.desired_salary, cp.salary_currency,
+              cp.availability, cp.experience_years, cp.skills, cp.languages,
+              cp.experiences, cp.education, cp.cv_filename, cp.cv_original_name,
+              cp.profile_visibility, cp.updated_at
+       FROM users u
+       JOIN candidate_profiles cp ON cp.user_id = u.id
+       WHERE ${whereSql}
+       ORDER BY cp.updated_at DESC, u.id DESC
+       LIMIT 500`,
+      params
+    );
+    const scored = allRows.map((r) => {
+      const skills = safeJsonParse(r.skills, []);
+      const profile = { ...r, skills };
+      const match = computeMatchScore(profile, targetJob);
+      return { r, skills, match };
+    });
+    scored.sort((a, b) => {
+      const diff = (b.match?.score || 0) - (a.match?.score || 0);
+      if (diff !== 0) return diff;
+      if (Boolean(b.r.cv_filename) !== Boolean(a.r.cv_filename)) {
+        return b.r.cv_filename ? 1 : -1;
+      }
+      return (Number(b.r.experience_years) || 0) - (Number(a.r.experience_years) || 0);
+    });
+    total = scored.length;
+    const offset = (page - 1) * limit;
+    rows = scored.slice(offset, offset + limit);
+  } else {
+    let orderBy = 'cp.experience_years DESC, cp.updated_at DESC, u.id DESC';
+    if (sort === 'recent') orderBy = 'cp.updated_at DESC, u.id DESC';
+    else if (sort === 'salary') orderBy = 'CASE WHEN cp.desired_salary > 0 THEN 0 ELSE 1 END, cp.desired_salary ASC, cp.experience_years DESC';
+
+    const countRow = await db.queryOne(
+      `SELECT COUNT(*) as c
+       FROM users u
+       JOIN candidate_profiles cp ON cp.user_id = u.id
+       WHERE ${whereSql}`,
+      params
+    );
+    total = Number(countRow?.c || 0);
+    const rawRows = await db.queryAll(
+      `SELECT u.id, u.full_name, u.email, u.phone, u.created_at,
+              cp.headline, cp.summary, cp.zone, cp.desired_salary, cp.salary_currency,
+              cp.availability, cp.experience_years, cp.skills, cp.languages,
+              cp.experiences, cp.education, cp.cv_filename, cp.cv_original_name,
+              cp.profile_visibility, cp.updated_at
+       FROM users u
+       JOIN candidate_profiles cp ON cp.user_id = u.id
+       WHERE ${whereSql}
+       ORDER BY ${orderBy}
+       LIMIT ? OFFSET ?`,
+      [...params, limit, (page - 1) * limit]
+    );
+    rows = rawRows.map((r) => {
+      const skills = safeJsonParse(r.skills, []);
+      const match = targetJob ? computeMatchScore({ ...r, skills }, targetJob) : null;
+      return { r, skills, match };
+    });
+  }
+
+  const talents = rows.map(({ r, skills, match }) => ({
+    id: r.id,
+    full_name: r.full_name,
+    email: r.email,
+    phone: r.phone || '',
+    headline: r.headline || '',
+    summary: r.summary || '',
+    zone: r.zone || '',
+    desired_salary: Number(r.desired_salary) || 0,
+    salary_currency: r.salary_currency || 'USD',
+    availability: r.availability || 'Inmediata',
+    experience_years: Number(r.experience_years) || 0,
+    skills,
+    languages: safeJsonParse(r.languages, []),
+    experiences: safeJsonParse(r.experiences, []),
+    education: safeJsonParse(r.education, []),
+    cv_filename: r.cv_filename || '',
+    cv_original_name: r.cv_original_name || '',
+    is_public: Boolean(r.profile_visibility),
+    updated_at: r.updated_at || r.created_at,
+    match,
+  }));
+
+  res.json({
+    talents,
+    matched_target: matchedTargetMeta,
+    private_hidden_count: privateHiddenCount,
+    pagination: buildMeta(page, limit, total),
+  });
 });
 
 router.patch('/reports/:id', async (req, res) => {
