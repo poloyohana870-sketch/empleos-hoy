@@ -39,6 +39,7 @@ interface CatalogContextValue {
   zones: string[];
   stats: CatalogMetaStats;
   announcementBanner: string;
+  freeJobsOnSignup: number;
   loading: boolean;
 }
 
@@ -47,6 +48,7 @@ const CatalogContext = createContext<CatalogContextValue>({
   zones: FALLBACK_ZONES,
   stats: { active_jobs: 0, companies: 0, candidates: 0 },
   announcementBanner: '',
+  freeJobsOnSignup: 3,
   loading: true,
 });
 
@@ -59,6 +61,7 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
     candidates: 0,
   });
   const [announcementBanner, setAnnouncementBanner] = useState('');
+  const [freeJobsOnSignup, setFreeJobsOnSignup] = useState(3);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -67,6 +70,7 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
       categories?: string[];
       zones?: string[];
       announcement_banner?: string;
+      free_jobs_on_signup?: number;
       stats?: CatalogMetaStats;
     }>('/api/jobs/meta')
       .then((d) => {
@@ -79,6 +83,9 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
         }
         if (d.stats) {
           setStats(d.stats);
+        }
+        if (typeof d.free_jobs_on_signup === 'number') {
+          setFreeJobsOnSignup(d.free_jobs_on_signup);
         }
         setAnnouncementBanner(d.announcement_banner || '');
       })
@@ -93,7 +100,9 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   return (
-    <CatalogContext.Provider value={{ categories, zones, stats, announcementBanner, loading }}>
+    <CatalogContext.Provider
+      value={{ categories, zones, stats, announcementBanner, freeJobsOnSignup, loading }}
+    >
       {children}
     </CatalogContext.Provider>
   );

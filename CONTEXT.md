@@ -195,7 +195,7 @@ empleos-guanare/
   1. `users` (`id`, `role` ∈ `candidate|company|admin`, `is_blocked`, ...)
   2. `candidate_profiles` (`user_id` PK, JSON en texto para `skills`, `languages`, `experiences`, `education`, `cv_filename`, `profile_visibility`)
   3. `companies` (`id`, `user_id` unique, `is_verified`, `job_credits`, `welcome_credits_granted`, `plan_name`, `free_trial_until`, `logo_filename`)
-  4. `jobs` (`id`, `company_id`, `status` ∈ `active|paused|closed|rejected`, `payment_status`, `closure_reason`, JSON en texto para `requirements`, `benefits`, `screening_questions`)
+  4. `jobs` (`id`, `company_id`, `status` ∈ `active|paused|closed|rejected`, `payment_status`, `expires_at`, `closure_reason`, JSON en texto para `requirements`, `benefits`, `screening_questions`)
   5. `applications` (`id`, `UNIQUE(job_id, candidate_id)`, `status` ∈ `postulado|cv_visto|en_proceso|entrevista|finalista|contratado|no_seleccionado`, `hired_at`, `candidate_confirmed_hire`)
   6. `application_messages` (`id`, `application_id`, `sender_role` ∈ `candidate|company`, `is_read`)
   7. `saved_jobs` (`id`, `UNIQUE(candidate_id, job_id)`)
@@ -363,3 +363,12 @@ Orden de prioridad de `getEmailDriver()`:
   - `server/src/routes/admin.js`: `PATCH /companies/:id/verify` bloquea (`409`) verificar una segunda empresa con el mismo RIF normalizado; nuevo `POST /api/admin/billing/grant-welcome-backfill` para re-aplicar manualmente.
   - `client/src/`: campo **Gratis de bienvenida** y botón **Completar bienvenida a empresas verificadas** en `AdminBillingTab.tsx`/`AdminDashboard.tsx` (con banner de error inline si hay RIF duplicado), banner de activación/aviso en `EmailVerificationBanner.tsx` (evento `eh-company-credits-updated` escuchado en `CompanyDashboard.tsx`), y avisos claros de créditos/verificación en `CompanyBillingTab.tsx` y `CompanyJobFormTab.tsx`.
   - **Validación local:** `node --check` en los 6 archivos backend OK, `npm --prefix client run build` OK (`tsc && vite build`), y 12/12 aserciones en prueba smoke aislada con SQLite aprobadas (backfill idempotente en arranque, 0 créditos sin verificar correo, +3 al verificar, RIF duplicado bloqueado en registro/perfil/verificación, destacados pagos, 3 gratis → 4.° exige pago).
+- **2027-01-01 (Vigencia de vacantes, filtro "Por renovar" en `/admin` y registro de empresa con RIF/bienvenida):**
+  - `server/src/db.js`: migración idempotente `jobs.expires_at TEXT DEFAULT ''` (vacantes existentes con cadena vacía no se ven afectadas).
+  - `server/src/utils/billing.js` + `server/src/index.js`: configuración `job_expiration_days` (defecto **`30`**, `0–365`, `0 = sin vencimiento`), `computeJobExpiresAt()` y `expireOutdatedJobs()` (al iniciar y cada hora con `.unref()`; pausa vacantes activas vencidas sin borrarlas).
+  - `server/src/routes/jobs.js` + `client/src/context/CatalogContext.tsx`: `/api/jobs/meta` expone `free_jobs_on_signup` para el mensaje dinámico en `AuthModal.tsx`.
+  - `server/src/routes/company.js` + `client/src/components/company/CompanyJobsTab.tsx` + `client/src/types.ts`: asigna `expires_at` al publicar vacantes activas y muestra insignia `Vence en X día(s)` / `Vencida`.
+  - `server/src/routes/admin.js` + `client/src/components/admin/AdminBillingTab.tsx` + `client/src/pages/AdminDashboard.tsx`: refresca `expires_at` al aprobar una orden paga, añade campo **Vigencia anuncio (días)**, nuevo filtro server-side `consumption_filter=low_credits` (**Por renovar**) y mensaje WhatsApp prellenado para ofrecer Pack 5 / Destacada; `stats.low_credits_companies`.
+  - `client/src/components/AuthModal.tsx`: aviso de bienvenida (`X anuncio(s) estándar gratis` al verificar correo) y **RIF obligatorio en UI** al registrar empresa (manteniendo tolerancia retroactiva en backend).
+  - **Material comercial (fuera del repo):** actualizado `material-comercial/diptico-empresas-15x15/` con los ganchos **3 anuncios estándar GRATIS al verificar tu empresa** y **Preselección Exprés**.
+  - **Validación local:** `node --check` en los 6 archivos backend OK, `npm --prefix client run build` OK (`tsc && vite build`), y prueba smoke aislada aprobada (`free_jobs_on_signup=3` en `/meta`, `job_expiration_days=30`, `consumption_filter=low_credits`, `expires_at` a ~30 días, `expireOutdatedJobs` pausa únicamente la vencida).

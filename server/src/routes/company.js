@@ -10,7 +10,11 @@ const {
   saveCompanyLogoFile,
   deleteCompanyLogoFile,
 } = require('../utils/storage');
-const { getBillingSettings, findDuplicateRifCompany } = require('../utils/billing');
+const {
+  getBillingSettings,
+  findDuplicateRifCompany,
+  computeJobExpiresAt,
+} = require('../utils/billing');
 
 const logoUpload = multer({
   storage: multer.memoryStorage(),
@@ -373,13 +377,16 @@ router.post('/jobs', async (req, res) => {
     }
   }
 
+  const expiresAt =
+    initialStatus === 'active' ? computeJobExpiresAt(settings.job_expiration_days) : '';
+
   const result = await db.execute(
     `INSERT INTO jobs (
       company_id, title, category, zone, modality, contract_type, experience_level,
       salary_min, salary_max, salary_currency, salary_period, show_salary,
       vacancies_count, is_urgent, is_featured, description,
-      requirements, benefits, screening_questions, status, payment_status, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      requirements, benefits, screening_questions, status, payment_status, expires_at, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       company.id,
       String(title).trim(),
@@ -402,6 +409,7 @@ router.post('/jobs', async (req, res) => {
       JSON.stringify(Array.isArray(screening_questions) ? screening_questions : []),
       initialStatus,
       paymentStatus,
+      expiresAt,
       now,
       now,
     ]

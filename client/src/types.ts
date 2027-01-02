@@ -84,6 +84,7 @@ export interface Job {
   closure_notes?: string;
   closed_at?: string;
   created_at: string;
+  expires_at?: string;
   company: Company;
   has_applied?: boolean;
   application_status?: ApplicationStatus | null;

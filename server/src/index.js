@@ -4,7 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { db, initSchema } = require('./db');
 const { seedIfEmpty } = require('./seed');
-const { runWelcomeCreditsBackfill } = require('./utils/billing');
+const { runWelcomeCreditsBackfill, expireOutdatedJobs } = require('./utils/billing');
 const { isR2Configured } = require('./utils/storage');
 const { getEmailDriver } = require('./utils/mailer');
 
@@ -190,6 +190,17 @@ async function start() {
   } catch (err) {
     console.error('Aviso en backfill de créditos de bienvenida:', err.message);
   }
+  try {
+    const expired = await expireOutdatedJobs();
+    if (expired > 0) {
+      console.log(`Vigencia: ${expired} vacante(s) vencida(s) movida(s) a pausada.`);
+    }
+  } catch (err) {
+    console.error('Aviso expirando vacantes vencidas:', err.message);
+  }
+  setInterval(() => {
+    expireOutdatedJobs().catch(() => {});
+  }, 60 * 60 * 1000).unref();
   app.listen(PORT, () => {
     console.log(
       `Empleos Hoy API corriendo en http://localhost:${PORT} (${

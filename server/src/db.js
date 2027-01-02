@@ -353,6 +353,7 @@ async function initSchema() {
     ['jobs', 'closure_reason', "TEXT DEFAULT ''"],
     ['jobs', 'closure_notes', "TEXT DEFAULT ''"],
     ['jobs', 'closed_at', 'TEXT'],
+    ['jobs', 'expires_at', "TEXT DEFAULT ''"],
     ['jobs', 'payment_status', "TEXT DEFAULT 'free'"],
     ['companies', 'job_credits', 'INTEGER DEFAULT 0'],
     ['companies', 'plan_name', "TEXT DEFAULT 'Estándar'"],

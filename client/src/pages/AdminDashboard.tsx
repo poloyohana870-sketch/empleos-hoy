@@ -54,10 +54,12 @@ export default function AdminDashboard() {
     price_featured_job: 10,
     price_pack_5: 20,
     free_jobs_on_signup: 3,
+    job_expiration_days: 30,
     billing_whatsapp: '584121548785',
     payment_instructions: '',
     announcement_banner: '',
   });
+  const [consumptionFilter, setConsumptionFilter] = useState<'all' | 'low_credits'>('all');
   const [billingSaveMsg, setBillingSaveMsg] = useState('');
   const [actionError, setActionError] = useState('');
 
@@ -80,6 +82,7 @@ export default function AdminDashboard() {
       limit: String(PAGE_LIMIT),
       orders_page: String(nextPages.orders),
       consumption_page: String(nextPages.consumption),
+      consumption_filter: consumptionFilter,
       hires_page: String(nextPages.hires),
       companies_page: String(nextPages.companies),
       jobs_page: String(nextPages.jobs),
@@ -96,6 +99,7 @@ export default function AdminDashboard() {
         setBillingForm({
           announcement_banner: '',
           free_jobs_on_signup: 3,
+          job_expiration_days: 30,
           ...res.billing_settings,
         });
         setSiteLogoFilename(res.billing_settings.site_logo_filename || '');
@@ -108,7 +112,7 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     loadOverview();
-  }, [user, pages.orders, pages.consumption, pages.hires, pages.companies, pages.jobs, pages.users, pages.reports, debouncedUserSearch]);
+  }, [user, pages.orders, pages.consumption, consumptionFilter, pages.hires, pages.companies, pages.jobs, pages.users, pages.reports, debouncedUserSearch]);
 
   const loadSystemStatus = async () => {
     if (!user || user.role !== 'admin') return;
@@ -487,6 +491,12 @@ export default function AdminDashboard() {
               onOrderStatus={handleOrderStatus}
               companyConsumption={data.company_consumption || []}
               consumptionMeta={pMeta?.company_consumption}
+              consumptionFilter={consumptionFilter}
+              lowCreditsCount={data.stats?.low_credits_companies ?? 0}
+              onConsumptionFilterChange={(next) => {
+                setConsumptionFilter(next);
+                setPages((p) => ({ ...p, consumption: 1 }));
+              }}
               onConsumptionPageChange={(consumption) => setPages((p) => ({ ...p, consumption }))}
               onGrantCredit={handleGrantCredit}
               onSetFreeTrial={handleSetFreeTrial}

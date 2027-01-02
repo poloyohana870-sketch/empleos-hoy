@@ -8,6 +8,7 @@ const {
   saveBillingSettings,
   findDuplicateRifCompany,
   runWelcomeCreditsBackfill,
+  computeJobExpiresAt,
 } = require('../utils/billing');
 const {
   isR2Configured,
@@ -80,8 +81,12 @@ router.get('/overview', async (req, res) => {
   const reportsPage = parsePage(req.query.reports_page, basePage);
   const ordersPage = parsePage(req.query.orders_page, basePage);
   const consumptionPage = parsePage(req.query.consumption_page, basePage);
+  const consumptionFilter = String(req.query.consumption_filter || 'all').trim();
   const usersPage = parsePage(req.query.users_page, basePage);
   const usersQ = String(req.query.users_q || '').trim();
+  const nowStr = nowIso();
+  const lowCreditsSql =
+    "c.job_credits <= 0 AND (c.free_trial_until IS NULL OR c.free_trial_until = '' OR c.free_trial_until <= ?)";
 
   const [
     usersCountRow,
@@ -98,6 +103,7 @@ router.get('/overview', async (req, res) => {
     hiresTotalRow,
     reportsTotalRow,
     ordersTotalRow,
+    lowCreditsCountRow,
     nonAdminUsersTotalRow,
     billingAggRow,
   ] = await Promise.all([
@@ -117,6 +123,7 @@ router.get('/overview', async (req, res) => {
     ),
     db.queryOne('SELECT COUNT(*) as c FROM job_reports'),
     db.queryOne('SELECT COUNT(*) as c FROM payment_orders'),
+    db.queryOne(`SELECT COUNT(*) as c FROM companies c WHERE ${lowCreditsSql}`, [nowStr]),
     usersQ
       ? db.queryOne(
           `SELECT COUNT(*) as c
@@ -146,6 +153,7 @@ router.get('/overview', async (req, res) => {
     hired_count: Number(hiredCountRow?.c || 0),
     confirmed_hires: Number(confirmedHiresRow?.c || 0),
     pending_reports: Number(pendingReportsRow?.c || 0),
+    low_credits_companies: Number(lowCreditsCountRow?.c || 0),
   };
 
   const billing_stats = {
@@ -244,9 +252,12 @@ router.get('/overview', async (req, res) => {
               (SELECT COUNT(*) FROM payment_orders po WHERE po.company_id = c.id AND po.status = 'pending') as pending_orders_count
        FROM companies c
        JOIN users u ON u.id = c.user_id
+       ${consumptionFilter === 'low_credits' ? `WHERE ${lowCreditsSql}` : ''}
        ORDER BY total_jobs DESC, c.id ASC
        LIMIT ? OFFSET ?`,
-      [limit, (consumptionPage - 1) * limit]
+      consumptionFilter === 'low_credits'
+        ? [nowStr, limit, (consumptionPage - 1) * limit]
+        : [limit, (consumptionPage - 1) * limit]
     ),
     db.queryAll(
       `SELECT pr.id, pr.user_id, pr.code, pr.expires_at, pr.used, pr.created_at,
@@ -318,7 +329,11 @@ router.get('/overview', async (req, res) => {
     jobs: buildMeta(jobsPage, limit, totalJobsRow?.c),
     reports: buildMeta(reportsPage, limit, reportsTotalRow?.c),
     payment_orders: buildMeta(ordersPage, limit, ordersTotalRow?.c),
-    company_consumption: buildMeta(consumptionPage, limit, companiesCountRow?.c),
+    company_consumption: buildMeta(
+      consumptionPage,
+      limit,
+      consumptionFilter === 'low_credits' ? lowCreditsCountRow?.c : companiesCountRow?.c
+    ),
     users_list: buildMeta(usersPage, limit, nonAdminUsersTotalRow?.c),
   };
 
@@ -430,6 +445,10 @@ router.patch('/billing/orders/:orderId', async (req, res) => {
   if (!order) return res.status(404).json({ error: 'Orden no encontrada.' });
 
   const now = nowIso();
+  const billingSettings = status === 'paid' ? await getBillingSettings() : null;
+  const freshExpiresAt = billingSettings
+    ? computeJobExpiresAt(billingSettings.job_expiration_days)
+    : '';
   await db.transaction(async (tx) => {
     await tx.execute('UPDATE payment_orders SET status = ?, approved_at = ? WHERE id = ?', [
       status,
@@ -441,8 +460,8 @@ router.patch('/billing/orders/:orderId', async (req, res) => {
       if (order.job_id) {
         const setFeatured = order.plan_type === 'featured_job' ? ', is_featured = 1' : '';
         await tx.execute(
-          `UPDATE jobs SET status = 'active', payment_status = 'paid'${setFeatured}, updated_at = ? WHERE id = ?`,
-          [now, order.job_id]
+          `UPDATE jobs SET status = 'active', payment_status = 'paid'${setFeatured}, expires_at = ?, updated_at = ? WHERE id = ?`,
+          [freshExpiresAt, now, order.job_id]
         );
       }
       if (order.plan_type === 'pack_5') {

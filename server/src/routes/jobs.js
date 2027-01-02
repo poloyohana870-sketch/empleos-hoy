@@ -282,6 +282,7 @@ router.get('/meta', async (_req, res) => {
     categories: CATEGORIES,
     zones: ZONES,
     announcement_banner: settings.announcement_banner || '',
+    free_jobs_on_signup: Number(settings.free_jobs_on_signup || 0),
     site_logo_filename: settings.site_logo_filename || '',
     site_logo_mode: settings.site_logo_mode === 'full' ? 'full' : 'icon',
     stats: {

@@ -1,4 +1,4 @@
-const { db } = require('../db');
+const { db, nowIso } = require('../db');
 
 const DEFAULT_SETTINGS = {
   require_payment_per_job: false,
@@ -6,6 +6,7 @@ const DEFAULT_SETTINGS = {
   price_featured_job: 10,
   price_pack_5: 20,
   free_jobs_on_signup: 3,
+  job_expiration_days: 30,
   payment_instructions:
     'Pago Móvil: 0412-1548785 • Actualiza tus datos bancarios en Admin → Cobros y Planes | Binance Pay / Zelle / Efectivo en Guanare: coordina por WhatsApp.',
   billing_whatsapp: '584121548785',
@@ -18,6 +19,29 @@ function clampWelcomeCredits(val) {
   const n = Number(val);
   if (!Number.isFinite(n)) return DEFAULT_SETTINGS.free_jobs_on_signup;
   return Math.max(0, Math.min(50, Math.floor(n)));
+}
+
+function clampExpirationDays(val) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return DEFAULT_SETTINGS.job_expiration_days;
+  return Math.max(0, Math.min(365, Math.floor(n)));
+}
+
+function computeJobExpiresAt(days) {
+  const d = clampExpirationDays(days);
+  if (d <= 0) return '';
+  return new Date(Date.now() + d * 24 * 60 * 60 * 1000).toISOString();
+}
+
+async function expireOutdatedJobs() {
+  const now = nowIso();
+  const res = await db.execute(
+    `UPDATE jobs
+     SET status = 'paused', updated_at = ?
+     WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at != '' AND expires_at < ?`,
+    [now, now]
+  );
+  return Number(res.changes || 0);
 }
 
 function normalizeRif(rif) {
@@ -60,6 +84,9 @@ async function getBillingSettings() {
     free_jobs_on_signup: clampWelcomeCredits(
       map.free_jobs_on_signup ?? DEFAULT_SETTINGS.free_jobs_on_signup
     ),
+    job_expiration_days: clampExpirationDays(
+      map.job_expiration_days ?? DEFAULT_SETTINGS.job_expiration_days
+    ),
     payment_instructions: map.payment_instructions ?? DEFAULT_SETTINGS.payment_instructions,
     billing_whatsapp: map.billing_whatsapp ?? DEFAULT_SETTINGS.billing_whatsapp,
     announcement_banner: map.announcement_banner ?? DEFAULT_SETTINGS.announcement_banner,
@@ -75,6 +102,7 @@ async function saveBillingSettings(updates) {
     'price_featured_job',
     'price_pack_5',
     'free_jobs_on_signup',
+    'job_expiration_days',
     'payment_instructions',
     'billing_whatsapp',
     'announcement_banner',
@@ -89,6 +117,8 @@ async function saveBillingSettings(updates) {
       val = val === 'full' ? 'full' : 'icon';
     } else if (key === 'free_jobs_on_signup') {
       val = String(clampWelcomeCredits(updates[key]));
+    } else if (key === 'job_expiration_days') {
+      val = String(clampExpirationDays(updates[key]));
     }
     const existing = await db.queryOne('SELECT key FROM platform_settings WHERE key = ?', [key]);
     if (existing) {
@@ -176,4 +206,6 @@ module.exports = {
   normalizeRif,
   findDuplicateRifCompany,
   runWelcomeCreditsBackfill,
+  computeJobExpiresAt,
+  expireOutdatedJobs,
 };

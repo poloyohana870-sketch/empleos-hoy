@@ -117,6 +117,29 @@ export default function CompanyJobsTab({
                   {j.views_count} vistas
                 </span>
                 <span className="text-slate-400">{timeAgoEs(j.created_at)}</span>
+                {j.expires_at && j.status !== 'closed' && (() => {
+                  const daysLeft = Math.ceil(
+                    (new Date(j.expires_at).getTime() - Date.now()) / (24 * 60 * 60 * 1000)
+                  );
+                  if (daysLeft <= 0) {
+                    return (
+                      <span className="rounded-full bg-rose-50 border border-rose-200 px-2 py-0.5 text-[10px] font-bold text-rose-700">
+                        Vencida
+                      </span>
+                    );
+                  }
+                  return (
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                        daysLeft <= 5
+                          ? 'bg-amber-50 border border-amber-200 text-amber-800'
+                          : 'bg-slate-100 text-slate-600'
+                      }`}
+                    >
+                      Vence en {daysLeft} día(s)
+                    </span>
+                  );
+                })()}
               </div>
             </div>
 

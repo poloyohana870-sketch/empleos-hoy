@@ -19,6 +19,7 @@ interface AdminBillingTabProps {
     price_featured_job: number;
     price_pack_5: number;
     free_jobs_on_signup: number;
+    job_expiration_days: number;
     billing_whatsapp: string;
     payment_instructions: string;
     announcement_banner: string;
@@ -33,6 +34,9 @@ interface AdminBillingTabProps {
   onOrderStatus: (orderId: number, status: 'paid' | 'rejected') => void;
   companyConsumption: any[];
   consumptionMeta?: PageMeta;
+  consumptionFilter: 'all' | 'low_credits';
+  lowCreditsCount: number;
+  onConsumptionFilterChange: (next: 'all' | 'low_credits') => void;
   onConsumptionPageChange: (page: number) => void;
   onGrantCredit: (companyId: number, delta: number) => void;
   onSetFreeTrial: (companyId: number, days: number) => void;
@@ -52,6 +56,9 @@ export default function AdminBillingTab({
   onOrderStatus,
   companyConsumption,
   consumptionMeta,
+  consumptionFilter,
+  lowCreditsCount,
+  onConsumptionFilterChange,
   onConsumptionPageChange,
   onGrantCredit,
   onSetFreeTrial,
@@ -161,6 +168,25 @@ export default function AdminBillingTab({
           </div>
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
+              Vigencia anuncio (días)
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={365}
+              value={billingForm.job_expiration_days}
+              onChange={(e) =>
+                setBillingForm({
+                  ...billingForm,
+                  job_expiration_days: Math.max(0, Math.min(365, Number(e.target.value) || 0)),
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              title="Días antes de pausar automáticamente una vacante activa (0 = sin vencimiento)"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
               WhatsApp de cobranza
             </label>
             <input
@@ -173,7 +199,7 @@ export default function AdminBillingTab({
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-4">
+          <div className="sm:col-span-2 lg:col-span-3">
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Instrucciones de pago visibles para empresas (Pago Móvil / Banco / Zelle / Binance)
             </label>
@@ -319,14 +345,48 @@ export default function AdminBillingTab({
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 font-display font-bold text-sm text-slate-900">
-          Monitoreo por empresa (anuncios publicados, contratados y cobranza directa)
+        <div className="px-5 py-3.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+          <span className="font-display font-bold text-sm text-slate-900">
+            Monitoreo por empresa (anuncios publicados, contratados y cobranza directa)
+          </span>
+          <div className="flex items-center gap-1.5 text-xs">
+            <button
+              type="button"
+              onClick={() => onConsumptionFilterChange('all')}
+              className={`rounded-lg px-3 py-1 font-bold border transition ${
+                consumptionFilter === 'all'
+                  ? 'bg-[#0d3878] text-white border-[#0d3878]'
+                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+              }`}
+            >
+              Todas
+            </button>
+            <button
+              type="button"
+              onClick={() => onConsumptionFilterChange('low_credits')}
+              className={`rounded-lg px-3 py-1 font-bold border transition ${
+                consumptionFilter === 'low_credits'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+              }`}
+            >
+              Por renovar ({lowCreditsCount})
+            </button>
+          </div>
         </div>
         <div className="divide-y divide-slate-100">
+          {companyConsumption.length === 0 && (
+            <div className="p-8 text-center text-xs text-slate-500">
+              {consumptionFilter === 'low_credits'
+                ? 'No hay empresas con 0 créditos pendientes por renovar ahora mismo.'
+                : 'No hay empresas registradas todavía.'}
+            </div>
+          )}
           {companyConsumption.map((cc: any) => {
             const hasActiveTrial =
               Boolean(cc.free_trial_until) &&
               new Date(cc.free_trial_until).getTime() > Date.now();
+            const needsRenewal = Number(cc.job_credits || 0) <= 0 && !hasActiveTrial;
             return (
               <div
                 key={cc.id}
@@ -339,6 +399,11 @@ export default function AdminBillingTab({
                     <span className="rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-bold text-[#0d3878]">
                       {cc.job_credits} crédito(s)
                     </span>
+                    {needsRenewal && (
+                      <span className="rounded-full bg-amber-100 border border-amber-300 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                        Sin créditos — lista para renovar
+                      </span>
+                    )}
                     {hasActiveTrial && (
                       <span className="rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
                         Pase Libre hasta {new Date(cc.free_trial_until).toLocaleDateString('es-VE')}
@@ -412,7 +477,9 @@ export default function AdminBillingTab({
                     <a
                       href={whatsappUrl(
                         cc.whatsapp || cc.owner_phone,
-                        `Hola equipo de ${cc.name}, te saludamos de Empleos Hoy. Vemos que tienes ${cc.total_jobs} vacante(s) publicadas en nuestro portal; te escribimos para coordinar tus anuncios o paquetes promocionales.`
+                        needsRenewal
+                          ? `Hola equipo de ${cc.name}, te saludamos de Empleos Hoy. Notamos que ya agotaste tus créditos disponibles; si necesitas seguir contratando, tenemos el Pack 5 Anuncios ($${billingForm.price_pack_5} USD) o anuncios destacados desde $${billingForm.price_featured_job} USD. ¿Te activamos uno?`
+                          : `Hola equipo de ${cc.name}, te saludamos de Empleos Hoy. Vemos que tienes ${cc.total_jobs} vacante(s) publicadas en nuestro portal; te escribimos para coordinar tus anuncios o paquetes promocionales.`
                       )}
                       target="_blank"
                       rel="noreferrer"
