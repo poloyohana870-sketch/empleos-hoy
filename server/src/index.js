@@ -4,6 +4,7 @@ const path = require('path');
 const fs = require('fs');
 const { db, initSchema } = require('./db');
 const { seedIfEmpty } = require('./seed');
+const { runWelcomeCreditsBackfill } = require('./utils/billing');
 const { isR2Configured } = require('./utils/storage');
 const { getEmailDriver } = require('./utils/mailer');
 
@@ -179,6 +180,16 @@ app.use((err, _req, res, _next) => {
 async function start() {
   await initSchema();
   await seedIfEmpty();
+  try {
+    const bf = await runWelcomeCreditsBackfill();
+    if (!bf.skipped && bf.updated_companies > 0) {
+      console.log(
+        `Créditos de bienvenida aplicados a ${bf.updated_companies} empresa(s) existente(s) (+${bf.credits_granted} créditos).`
+      );
+    }
+  } catch (err) {
+    console.error('Aviso en backfill de créditos de bienvenida:', err.message);
+  }
   app.listen(PORT, () => {
     console.log(
       `Empleos Hoy API corriendo en http://localhost:${PORT} (${

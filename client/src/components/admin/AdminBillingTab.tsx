@@ -18,6 +18,7 @@ interface AdminBillingTabProps {
     price_standard_job: number;
     price_featured_job: number;
     price_pack_5: number;
+    free_jobs_on_signup: number;
     billing_whatsapp: string;
     payment_instructions: string;
     announcement_banner: string;
@@ -25,6 +26,7 @@ interface AdminBillingTabProps {
   setBillingForm: (next: any) => void;
   billingSaveMsg: string;
   onSaveBillingSettings: (e: React.FormEvent) => void;
+  onGrantWelcomeBackfill: () => void;
   paymentOrders: any[];
   ordersMeta?: PageMeta;
   onOrdersPageChange: (page: number) => void;
@@ -43,6 +45,7 @@ export default function AdminBillingTab({
   setBillingForm,
   billingSaveMsg,
   onSaveBillingSettings,
+  onGrantWelcomeBackfill,
   paymentOrders,
   ordersMeta,
   onOrdersPageChange,
@@ -88,7 +91,7 @@ export default function AdminBillingTab({
           </label>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
           <div>
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Anuncio estándar ($ USD)
@@ -104,6 +107,25 @@ export default function AdminBillingTab({
                 })
               }
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Gratis de bienvenida
+            </label>
+            <input
+              type="number"
+              min={0}
+              max={50}
+              value={billingForm.free_jobs_on_signup}
+              onChange={(e) =>
+                setBillingForm({
+                  ...billingForm,
+                  free_jobs_on_signup: Math.max(0, Math.min(50, Number(e.target.value) || 0)),
+                })
+              }
+              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              title="Anuncios estándar gratis otorgados al verificar el correo de la empresa"
             />
           </div>
           <div>
@@ -164,7 +186,7 @@ export default function AdminBillingTab({
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
-          <div className="sm:col-span-2 lg:col-span-4">
+          <div className="sm:col-span-2 lg:col-span-5">
             <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1">
               <Megaphone className="h-3.5 w-3.5 text-[#0052cc]" />
               Aviso / Banner global en portada (déjalo vacío para ocultarlo)
@@ -181,8 +203,17 @@ export default function AdminBillingTab({
           </div>
         </div>
 
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-bold text-emerald-700">{billingSaveMsg}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={onGrantWelcomeBackfill}
+              className="rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-3.5 py-2 text-xs font-bold text-emerald-800"
+            >
+              Completar bienvenida a empresas verificadas
+            </button>
+            <span className="text-xs font-bold text-emerald-700">{billingSaveMsg}</span>
+          </div>
           <button
             type="submit"
             className="rounded-xl bg-[#0052cc] hover:bg-[#0d3878] px-5 py-2 text-xs font-bold text-white"

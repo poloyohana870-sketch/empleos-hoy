@@ -358,6 +358,7 @@ async function initSchema() {
     ['companies', 'plan_name', "TEXT DEFAULT 'Estándar'"],
     ['companies', 'free_trial_until', "TEXT DEFAULT ''"],
     ['companies', 'logo_filename', "TEXT DEFAULT ''"],
+    ['companies', 'welcome_credits_granted', 'INTEGER DEFAULT 0'],
     ['users', 'is_blocked', 'INTEGER DEFAULT 0'],
     ['users', 'token_version', 'INTEGER DEFAULT 0'],
     ['users', 'email_verified', 'INTEGER DEFAULT 1'],

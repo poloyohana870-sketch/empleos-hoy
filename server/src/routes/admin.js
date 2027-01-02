@@ -3,7 +3,12 @@ const crypto = require('crypto');
 const multer = require('multer');
 const { db, nowIso, getDatabaseSizeBytes, safeJsonParse } = require('../db');
 const { requireAuth, requireRole } = require('../middleware/auth');
-const { getBillingSettings, saveBillingSettings } = require('../utils/billing');
+const {
+  getBillingSettings,
+  saveBillingSettings,
+  findDuplicateRifCompany,
+  runWelcomeCreditsBackfill,
+} = require('../utils/billing');
 const {
   isR2Configured,
   saveBrandLogoFile,
@@ -511,14 +516,39 @@ router.delete('/jobs/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+router.post('/billing/grant-welcome-backfill', async (req, res) => {
+  const settings = await getBillingSettings();
+  const target =
+    req.body && req.body.target !== undefined ? Number(req.body.target) : settings.free_jobs_on_signup;
+  const result = await runWelcomeCreditsBackfill({ targetCredits: target, force: true });
+  res.json({
+    ok: true,
+    ...result,
+    message:
+      result.updated_companies > 0
+        ? `Listo: se completaron hasta ${result.target} anuncios a ${result.updated_companies} empresa(s) verificada(s) (+${result.credits_granted} crédito(s)).`
+        : `Todas las empresas verificadas ya alcanzaron al menos ${result.target} anuncio(s) entre publicados y créditos.`,
+  });
+});
+
 router.patch('/companies/:id/verify', async (req, res) => {
   const companyId = Number(req.params.id);
-  const company = await db.queryOne('SELECT id, is_verified FROM companies WHERE id = ?', [
+  const company = await db.queryOne('SELECT id, rif, is_verified FROM companies WHERE id = ?', [
     companyId,
   ]);
   if (!company) return res.status(404).json({ error: 'Empresa no encontrada.' });
 
   const next = company.is_verified ? 0 : 1;
+  if (next === 1 && String(company.rif || '').trim()) {
+    const dupVerified = await findDuplicateRifCompany(company.rif, companyId, {
+      onlyVerified: true,
+    });
+    if (dupVerified) {
+      return res.status(409).json({
+        error: `No se puede verificar: el RIF ${company.rif} ya está asignado a la empresa verificada "${dupVerified.name}".`,
+      });
+    }
+  }
   await db.execute('UPDATE companies SET is_verified = ? WHERE id = ?', [next, companyId]);
   res.json({ is_verified: Boolean(next) });
 });

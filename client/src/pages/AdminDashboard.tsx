@@ -53,11 +53,13 @@ export default function AdminDashboard() {
     price_standard_job: 5,
     price_featured_job: 10,
     price_pack_5: 20,
+    free_jobs_on_signup: 3,
     billing_whatsapp: '584121548785',
     payment_instructions: '',
     announcement_banner: '',
   });
   const [billingSaveMsg, setBillingSaveMsg] = useState('');
+  const [actionError, setActionError] = useState('');
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -93,6 +95,7 @@ export default function AdminDashboard() {
       if (res.billing_settings) {
         setBillingForm({
           announcement_banner: '',
+          free_jobs_on_signup: 3,
           ...res.billing_settings,
         });
         setSiteLogoFilename(res.billing_settings.site_logo_filename || '');
@@ -211,8 +214,14 @@ export default function AdminDashboard() {
   }
 
   const toggleVerifyCompany = async (id: number) => {
-    await apiRequest(`/api/admin/companies/${id}/verify`, { method: 'PATCH' });
-    loadOverview();
+    setActionError('');
+    try {
+      await apiRequest(`/api/admin/companies/${id}/verify`, { method: 'PATCH' });
+      loadOverview();
+    } catch (err: any) {
+      setActionError(err.message || 'No se pudo verificar la empresa.');
+      setTimeout(() => setActionError(''), 6000);
+    }
   };
 
   const updateJob = async (id: number, body: any) => {
@@ -241,6 +250,25 @@ export default function AdminDashboard() {
     setBillingSaveMsg('Configuración de tarifas y cobros guardada.');
     setTimeout(() => setBillingSaveMsg(''), 3500);
     loadOverview();
+  };
+
+  const handleGrantWelcomeBackfill = async () => {
+    setBillingSaveMsg('');
+    setActionError('');
+    try {
+      const res = await apiRequest<{ message: string }>(
+        '/api/admin/billing/grant-welcome-backfill',
+        {
+          method: 'POST',
+          body: JSON.stringify({ target: billingForm.free_jobs_on_signup }),
+        }
+      );
+      setBillingSaveMsg(res.message);
+      setTimeout(() => setBillingSaveMsg(''), 6000);
+      loadOverview();
+    } catch (err: any) {
+      setActionError(err.message || 'No se pudieron completar los créditos de bienvenida.');
+    }
   };
 
   const handleOrderStatus = async (orderId: number, status: 'paid' | 'rejected') => {
@@ -440,12 +468,19 @@ export default function AdminDashboard() {
             ))}
           </div>
 
+          {actionError && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-bold text-rose-800">
+              {actionError}
+            </div>
+          )}
+
           {tab === 'billing' && (
             <AdminBillingTab
               billingForm={billingForm}
               setBillingForm={setBillingForm}
               billingSaveMsg={billingSaveMsg}
               onSaveBillingSettings={handleSaveBillingSettings}
+              onGrantWelcomeBackfill={handleGrantWelcomeBackfill}
               paymentOrders={data.payment_orders || []}
               ordersMeta={pMeta?.payment_orders}
               onOrdersPageChange={(orders) => setPages((p) => ({ ...p, orders }))}

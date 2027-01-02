@@ -10,7 +10,7 @@ const {
   saveCompanyLogoFile,
   deleteCompanyLogoFile,
 } = require('../utils/storage');
-const { getBillingSettings } = require('../utils/billing');
+const { getBillingSettings, findDuplicateRifCompany } = require('../utils/billing');
 
 const logoUpload = multer({
   storage: multer.memoryStorage(),
@@ -182,6 +182,16 @@ router.put('/profile', async (req, res) => {
     logo_color = company.logo_color,
   } = req.body || {};
 
+  const nextRif = String(rif).trim();
+  if (nextRif) {
+    const dupRif = await findDuplicateRifCompany(nextRif, company.id);
+    if (dupRif) {
+      return res.status(409).json({
+        error: 'Otro comercio o empresa ya tiene registrado ese RIF.',
+      });
+    }
+  }
+
   await db.execute(
     `UPDATE companies
      SET name = ?, rif = ?, sector = ?, size = ?, zone = ?, address = ?,
@@ -189,7 +199,7 @@ router.put('/profile', async (req, res) => {
      WHERE id = ?`,
     [
       String(name).trim(),
-      String(rif).trim(),
+      nextRif,
       String(sector),
       String(size),
       String(zone),
@@ -331,16 +341,30 @@ router.post('/jobs', async (req, res) => {
   let orderId = null;
   let amountUsd = 0;
 
+  let usedCredit = false;
+  let remainingCredits = Number(company.job_credits || 0);
+
   if (needsPayment) {
     if (!wantsFeatured && hasFreeTrial) {
       initialStatus = 'active';
       paymentStatus = 'free';
-    } else if (!wantsFeatured && Number(company.job_credits || 0) > 0) {
-      await db.execute('UPDATE companies SET job_credits = job_credits - 1 WHERE id = ?', [
-        company.id,
-      ]);
-      initialStatus = 'active';
-      paymentStatus = 'paid';
+    } else if (!wantsFeatured) {
+      // Atomic conditional decrement to prevent double-spend on concurrent submits
+      const dec = await db.execute(
+        'UPDATE companies SET job_credits = job_credits - 1 WHERE id = ? AND job_credits > 0',
+        [company.id]
+      );
+      if (dec.changes > 0) {
+        usedCredit = true;
+        remainingCredits = Math.max(0, remainingCredits - 1);
+        initialStatus = 'active';
+        paymentStatus = 'paid';
+      } else {
+        initialStatus = 'paused';
+        paymentStatus = 'pending_payment';
+        finalFeatured = 0; // Activated once admin confirms payment
+        amountUsd = wantsFeatured ? settings.price_featured_job : settings.price_standard_job;
+      }
     } else {
       initialStatus = 'paused';
       paymentStatus = 'pending_payment';
@@ -428,6 +452,13 @@ router.post('/jobs', async (req, res) => {
 
   res.status(201).json({
     id: jobId,
+    used_credit: usedCredit,
+    remaining_credits: usedCredit ? remainingCredits : Number(company.job_credits || 0),
+    message: usedCredit
+      ? remainingCredits > 0
+        ? `¡Vacante publicada con éxito! Te quedan ${remainingCredits} anuncio(s) estándar disponible(s).`
+        : '¡Vacante publicada con éxito! Usaste tu último anuncio disponible.'
+      : undefined,
     requires_payment: false,
     message: 'Vacante publicada exitosamente.',
   });
@@ -937,6 +968,8 @@ router.get('/billing', async (req, res) => {
       plan_name: company.plan_name || 'Estándar',
       free_trial_until: company.free_trial_until || '',
       has_free_trial: hasFreeTrial,
+      welcome_credits_granted: Boolean(company.welcome_credits_granted),
+      email_verified: Boolean(req.user.email_verified),
     },
     orders,
   });

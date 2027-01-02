@@ -11,6 +11,28 @@ export default function EmailVerificationBanner() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
+  const [awardedMsg, setAwardedMsg] = useState('');
+
+  if (awardedMsg && !dismissed) {
+    return (
+      <div className="bg-emerald-50 border-b border-emerald-200">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-2 text-xs font-bold text-emerald-900">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+            <span>{awardedMsg}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDismissed(true)}
+            className="rounded p-1 text-emerald-700 hover:bg-emerald-100"
+            aria-label="Cerrar aviso"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!user || user.role === 'admin' || user.email_verified !== false || dismissed) {
     return null;
@@ -41,12 +63,19 @@ export default function EmailVerificationBanner() {
     setError('');
     setMsg('');
     try {
-      const res = await apiRequest<{ message: string }>('/api/auth/verify-email', {
-        method: 'POST',
-        body: JSON.stringify({ code: code.trim() }),
-      });
+      const res = await apiRequest<{ message: string; welcome_credits_awarded?: number }>(
+        '/api/auth/verify-email',
+        {
+          method: 'POST',
+          body: JSON.stringify({ code: code.trim() }),
+        }
+      );
       setMsg(res.message);
       setCode('');
+      if ((res.welcome_credits_awarded || 0) > 0) {
+        setAwardedMsg(res.message);
+      }
+      window.dispatchEvent(new Event('eh-company-credits-updated'));
       await refreshMe();
     } catch (err: any) {
       setError(err.message || 'Código incorrecto o expirado.');

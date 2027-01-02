@@ -118,6 +118,8 @@ export default function CompanyDashboard() {
       plan_name: string;
       free_trial_until?: string;
       has_free_trial?: boolean;
+      welcome_credits_granted?: boolean;
+      email_verified?: boolean;
     };
     orders: any[];
   } | null>(null);
@@ -152,6 +154,14 @@ export default function CompanyDashboard() {
 
   useEffect(() => {
     loadCompanyData();
+  }, [user]);
+
+  useEffect(() => {
+    const onCreditsUpdated = () => {
+      if (user?.role === 'company') loadCompanyData();
+    };
+    window.addEventListener('eh-company-credits-updated', onCreditsUpdated);
+    return () => window.removeEventListener('eh-company-credits-updated', onCreditsUpdated);
   }, [user]);
 
   const loadTalents = async () => {

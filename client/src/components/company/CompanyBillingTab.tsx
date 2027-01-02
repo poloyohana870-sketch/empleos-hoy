@@ -50,6 +50,42 @@ export default function CompanyBillingTab({
         </div>
       )}
 
+      {!billing.company.has_free_trial &&
+        !billing.company.email_verified &&
+        !billing.company.welcome_credits_granted &&
+        (billing.settings.free_jobs_on_signup || 0) > 0 && (
+          <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4">
+            <p className="text-sm font-bold text-amber-900">
+              Verifica tu correo para activar tus {billing.settings.free_jobs_on_signup} anuncio(s) estándar gratis
+            </p>
+            <p className="text-xs text-amber-800 mt-0.5">
+              Ingresa el código de 6 dígitos en la barra superior para recibir automáticamente tus
+              créditos de bienvenida. Los anuncios destacados son opcionales.
+            </p>
+          </div>
+        )}
+
+      {!billing.company.has_free_trial && billing.company.job_credits > 0 && (
+        <div className="rounded-2xl border border-blue-200 bg-blue-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <p className="text-sm font-bold text-[#0d3878]">
+              Tienes {billing.company.job_credits} anuncio(s) estándar disponible(s)
+            </p>
+            <p className="text-xs text-slate-700 mt-0.5">
+              Se descontará 1 crédito automáticamente cada vez que publiques una vacante estándar.
+              Los anuncios destacados siguen siendo opcionales.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onGoPublish}
+            className="shrink-0 rounded-xl bg-[#0052cc] hover:bg-[#0d3878] px-4 py-2 text-xs font-bold text-white"
+          >
+            Publicar ahora
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-5 space-y-2">
           <p className="text-xs font-bold uppercase text-slate-500">Anuncio Estándar</p>

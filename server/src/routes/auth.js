@@ -4,6 +4,7 @@ const { db, nowIso } = require('../db');
 const { signToken, requireAuth } = require('../middleware/auth');
 const { createRateLimiter } = require('../middleware/rateLimit');
 const { hashPassword, verifyPassword, needsRehash } = require('../utils/password');
+const { getBillingSettings, findDuplicateRifCompany } = require('../utils/billing');
 const {
   sendPasswordResetEmail,
   sendEmailVerificationEmail,
@@ -69,6 +70,14 @@ router.post('/register', registerLimiter, async (req, res) => {
   if (role === 'company' && !company_name) {
     return res.status(400).json({ error: 'El nombre de la empresa es obligatorio.' });
   }
+  if (role === 'company' && String(rif || '').trim()) {
+    const dupRif = await findDuplicateRifCompany(rif);
+    if (dupRif) {
+      return res.status(409).json({
+        error: 'Ya existe una empresa registrada con ese RIF. Si es tuya, inicia sesión o contáctanos.',
+      });
+    }
+  }
 
   const passwordHash = await hashPassword(password);
 
@@ -89,8 +98,8 @@ router.post('/register', registerLimiter, async (req, res) => {
         const colors = ['#0d3878', '#0052cc', '#0f766e', '#b45309', '#6d28d9'];
         const logoColor = colors[uid % colors.length];
         await tx.execute(
-          `INSERT INTO companies (user_id, name, rif, sector, zone, whatsapp, logo_color, is_verified)
-           VALUES (?, ?, ?, ?, ?, ?, ?, 0)`,
+          `INSERT INTO companies (user_id, name, rif, sector, zone, whatsapp, logo_color, is_verified, job_credits, welcome_credits_granted, plan_name)
+           VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 'Estándar')`,
           [
             uid,
             String(company_name).trim(),
@@ -261,7 +270,9 @@ router.post('/verify-email', requireAuth, resetLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Ingresa el código de verificación de 6 dígitos.' });
   }
 
-  const user = await db.queryOne('SELECT id, email_verified FROM users WHERE id = ?', [req.user.id]);
+  const user = await db.queryOne('SELECT id, role, email_verified FROM users WHERE id = ?', [
+    req.user.id,
+  ]);
   if (!user) return res.status(404).json({ error: 'Usuario no encontrado.' });
   if (user.email_verified) {
     return res.json({ ok: true, email_verified: true, message: 'Tu correo ya está verificado.' });
@@ -302,15 +313,59 @@ router.post('/verify-email', requireAuth, resetLimiter, async (req, res) => {
     return res.status(400).json({ error: 'Código incorrecto. Verifica e intenta de nuevo.' });
   }
 
+  let welcomeCreditsAwarded = 0;
+  let welcomeSkippedDuplicateRif = false;
+  const billingSettings = user.role === 'company' ? await getBillingSettings() : null;
+  const freeJobsOnSignup = billingSettings ? Number(billingSettings.free_jobs_on_signup || 0) : 0;
+
   await db.transaction(async (tx) => {
     await tx.execute('UPDATE users SET email_verified = 1 WHERE id = ?', [req.user.id]);
     await tx.execute('UPDATE email_verifications SET used = 1 WHERE id = ?', [row.id]);
+
+    if (user.role === 'company' && freeJobsOnSignup > 0) {
+      const comp = await tx.queryOne(
+        'SELECT id, rif, welcome_credits_granted, plan_name FROM companies WHERE user_id = ?',
+        [req.user.id]
+      );
+      if (comp && !comp.welcome_credits_granted) {
+        const dupWelcome = comp.rif
+          ? await findDuplicateRifCompany(comp.rif, comp.id, { onlyWelcomeGranted: true }, tx)
+          : null;
+        if (dupWelcome) {
+          welcomeSkippedDuplicateRif = true;
+          await tx.execute('UPDATE companies SET welcome_credits_granted = 1 WHERE id = ?', [
+            comp.id,
+          ]);
+        } else {
+          const upd = await tx.execute(
+            `UPDATE companies
+             SET job_credits = job_credits + ?,
+                 welcome_credits_granted = 1,
+                 plan_name = CASE WHEN plan_name IS NULL OR plan_name = '' OR plan_name = 'Estándar' THEN 'Bienvenida' ELSE plan_name END
+             WHERE id = ? AND welcome_credits_granted = 0`,
+            [freeJobsOnSignup, comp.id]
+          );
+          if (upd.changes > 0) {
+            welcomeCreditsAwarded = freeJobsOnSignup;
+          }
+        }
+      }
+    }
   });
+
+  let message = '¡Correo electrónico verificado correctamente!';
+  if (welcomeCreditsAwarded > 0) {
+    message = `¡Correo verificado! Te activamos ${welcomeCreditsAwarded} anuncio(s) estándar gratis de bienvenida.`;
+  } else if (welcomeSkippedDuplicateRif) {
+    message =
+      '¡Correo verificado! Ya existe otra cuenta con el mismo RIF que recibió los anuncios de bienvenida.';
+  }
 
   return res.json({
     ok: true,
     email_verified: true,
-    message: '¡Correo electrónico verificado correctamente!',
+    welcome_credits_awarded: welcomeCreditsAwarded,
+    message,
   });
 });
 
